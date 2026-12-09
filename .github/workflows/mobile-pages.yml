@@ -95,10 +95,22 @@ jobs:
         run: |
           mkdir -p .mobile-cache/history
           cp mobile/dist/feed.json .mobile-cache/history/feed.json
+      - name: Add AI category labels to the public release copy
+        id: ai_categories
+        if: ${{ vars.CG_SIGNAL_AI_CATEGORIES == '1' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          CG_SIGNAL_WORKERS_AI_ACCOUNT_ID: ${{ vars.CG_SIGNAL_WORKERS_AI_ACCOUNT_ID }}
+          CG_SIGNAL_WORKERS_AI_TOKEN: ${{ secrets.CG_SIGNAL_WORKERS_AI_TOKEN }}
+        run: |
+          timeout 75s python -m mobile.ai_categories \
+            --source mobile/dist --output mobile/dist-ai --cache .mobile-cache/ai-categories.json
+          echo 'artifact_path=mobile/dist-ai' >> "$GITHUB_OUTPUT"
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: mobile/dist
+          path: ${{ steps.ai_categories.outputs.artifact_path || 'mobile/dist' }}
 
   deploy:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' }}
