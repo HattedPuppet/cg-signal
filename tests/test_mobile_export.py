@@ -80,7 +80,12 @@ class MobileExportTests(unittest.TestCase):
         article["title"] = "制作ワークフロー"
         article["url"] = "https://example.com/制作"
         article["topic"] = "x" * 121
-        payload["articles"].append({**article, "id": "unsafe", "url": "https://example.com/literal space"})
+        payload["articles"].extend([
+            {**article, "id": "unsafe", "url": "https://example.com/literal space"},
+            {**article, "id": "x" * 201, "url": "https://example.com/long-id"},
+            {**article, "source_id": "x" * 201, "url": "https://example.com/long-source-id"},
+            {**article, "source": "x" * 301, "url": "https://example.com/long-source-name"},
+        ])
         key = b'[' + json.dumps(article["source_id"]).encode() + b',' + json.dumps(article["url"], ensure_ascii=False).encode() + b']'
         with tempfile.TemporaryDirectory() as directory:
             output = build_mobile.build_site(Path(directory) / "site", payload)
@@ -94,7 +99,8 @@ class MobileExportTests(unittest.TestCase):
             self.assertNotIn("private_note", raw)
             self.assertNotIn("excerpt", record)
             self.assertEqual(len(record["topic"]), 120)
-            self.assertIs(feed["articles"][1]["cloud_bookmarkable"], False)
+            self.assertEqual(len(feed["articles"]), 5)
+            self.assertTrue(all(item["cloud_bookmarkable"] is False for item in feed["articles"][1:]))
             self.assertEqual(list((output / "catalog-records").glob("*.json")), [path])
             briefing = json.loads((output / "briefing.json").read_text(encoding="utf-8"))
             self.assertEqual(briefing["generated_at"], feed["generated_at"])
@@ -102,14 +108,15 @@ class MobileExportTests(unittest.TestCase):
 
     def test_invalid_briefing_timestamp_does_not_replace_existing_output(self):
         payload = self.fixture()
-        payload["generated_at"] = "not a timestamp"
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory)
-            keep = output / "keep.txt"
-            keep.write_text("previous release", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "valid feed timestamp"):
-                build_mobile.build_site(output, payload)
-            self.assertEqual(keep.read_text(encoding="utf-8"), "previous release")
+        for bad_timestamp in ("not a timestamp", "0001-01-02T00:00:00+00:00"):
+            with self.subTest(timestamp=bad_timestamp), tempfile.TemporaryDirectory() as directory:
+                payload["generated_at"] = bad_timestamp
+                output = Path(directory)
+                keep = output / "keep.txt"
+                keep.write_text("previous release", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "valid feed timestamp"):
+                    build_mobile.build_site(output, payload)
+                self.assertEqual(keep.read_text(encoding="utf-8"), "previous release")
 
     def test_sanitizer_normalizes_null_nested_values_and_drops_bad_urls(self):
         payload = self.fixture()

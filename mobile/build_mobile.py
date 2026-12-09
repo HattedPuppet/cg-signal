@@ -310,12 +310,19 @@ def parsed_datetime(value: Any) -> datetime | None:
         return None
 
 
-def briefing_snapshot(public_feed: dict[str, Any]) -> dict[str, Any]:
-    """Project the final public feed into the morning task's publication window."""
-    generated = parsed_datetime(public_feed["generated_at"])
+def briefing_window(timestamp: Any) -> tuple[datetime, datetime]:
+    generated = parsed_datetime(timestamp)
     if generated is None:
         raise ValueError("The briefing needs a valid feed timestamp.")
-    window_start = generated - BRIEFING_WINDOW
+    try:
+        return generated, generated - BRIEFING_WINDOW
+    except OverflowError as exc:
+        raise ValueError("The briefing needs a valid feed timestamp.") from exc
+
+
+def briefing_snapshot(public_feed: dict[str, Any]) -> dict[str, Any]:
+    """Project the final public feed into the morning task's publication window."""
+    generated, window_start = briefing_window(public_feed["generated_at"])
     recent = []
     for article in public_feed["articles"]:
         published = parsed_datetime(article["published_at"])
@@ -541,8 +548,8 @@ def build_site(
     thumbnail_anchor: Path | None = None,
 ) -> Path:
     generated = bounded_string(payload.get("generated_at"), required=True, maximum=128)
-    if generated is not None and parsed_datetime(generated) is None:
-        raise ValueError("The briefing needs a valid feed timestamp.")
+    if generated is not None:
+        briefing_window(generated)
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
