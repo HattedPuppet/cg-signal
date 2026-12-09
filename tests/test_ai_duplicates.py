@@ -39,6 +39,8 @@ class AutomaticGroupingTests(unittest.TestCase):
     def test_hard_gate_rejects_version_mismatches_previews_tutorials_and_same_source(self):
         for other in [release(3, "Clip Studio Paint 5.3 has been released"),
                       release(3, "Clip Studio Paint 5.2 beta released"),
+                      release(3, "Clip Studio Paint 5.2-rc1 released"),
+                      release(3, "Aseprite introduces 5.2 released"),
                       release(3, "Clip Studio Paint 5.2 tutorial released"),
                       release(3, "Aseprite 5.2 released"),
                       {**self.b, "source_id": self.a["source_id"]},
@@ -48,6 +50,20 @@ class AutomaticGroupingTests(unittest.TestCase):
                 original = feed(self.a, other)
                 result = grouping.group(original, {}, lambda *_args, **_kwargs: self.fail("should not call Qwen"))
                 self.assertIs(result, original)
+
+    def test_generic_shared_verbs_are_not_product_matches(self):
+        payload = feed(release(1, "Blender introduces 4.2 released"), release(2, "Aseprite introduces 4.2 released"))
+        self.assertIs(grouping.group(payload, {}, lambda *_a, **_k: self.fail("should not call Qwen")), payload)
+
+    def test_reposts_must_match_the_entire_public_summary(self):
+        shared = "Public announcement boilerplate. " * 20
+        a = {**self.a, "title": "A long shared title for a same-publisher repost scenario", "summary": shared + "One outcome."}
+        b = {**self.b, "title": a["title"], "source_id": a["source_id"], "summary": shared + "Different outcome."}
+        original = feed(a, b)
+        self.assertIs(grouping.group(original, {}, lambda *_a, **_k: self.fail("should not call Qwen")), original)
+        exactly = grouping.group(feed(a, {**b, "summary": a["summary"]}), {},
+                                 lambda *_a, **_k: self.fail("exact repost does not call Qwen"))
+        self.assertEqual(exactly["ai_grouped_count"], 1)
 
     def test_uncertain_invalid_or_unavailable_response_keeps_articles_separate(self):
         original = feed(self.a, self.b)

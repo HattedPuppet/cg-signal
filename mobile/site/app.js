@@ -241,13 +241,23 @@ function matchesLatestWindow(article) {
   return !article.ai_grouped_into && articleWithinTimeWindow(article);
 }
 
-function matchesBaseFilters(article) {
-  if (state.view !== "pinned" && !matchesLatestWindow(article)) return false;
+function matchesBaseCriteria(article) {
+  if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
   if (!articleHasEnabledSource(article)) return false;
   if (state.lane !== "All" && article.lane !== state.lane) return false;
   if (state.source !== "All" && !articleSourceIds(article).has(state.source)) return false;
   if (state.view === "pinned" && !state.pinned.has(article.id)) return false;
   return matchesSearch(article);
+}
+
+function matchesBaseFilters(article) {
+  if (!matchesBaseCriteria(article)) return false;
+  if (state.view === "pinned" || !article.ai_grouped_into) return true;
+  if (!state.search.trim()) return false;
+  // A query can match only the secondary's excerpt. Reveal that original
+  // card if the lead wouldn't satisfy the current search and filters.
+  const lead = state.articles.find(other => other.id === article.ai_grouped_into);
+  return !lead || !matchesBaseCriteria(lead) || !matchesCategory(lead);
 }
 
 function matchesCategory(article) {
@@ -553,7 +563,7 @@ function receiveFeed(payload) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
   const knownIds = new Set(state.articles.map((article) => article.id));
-  const hasNewStories = payload.articles.some((article) => articleIsPublishable(article) && !knownIds.has(article.id));
+  const hasNewStories = payload.articles.some((article) => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);

@@ -571,24 +571,39 @@ test("mobile bounds a stalled refresh and coalesces overlapping checks", async (
   }
 });
 
-test("AI groups hide the secondary card from Latest but preserve its pin", async ({ page }) => {
-  const url = fixtureUrls.mobile_url;
-  const payload = await (await page.request.get(`${url}feed.json`)).json();
-  const [lead, duplicate] = payload.articles;
-  duplicate.ai_grouped_into = lead.id;
-  lead.related = [{ title: duplicate.title, url: duplicate.url, source: duplicate.source, published_at: duplicate.published_at }];
-  await page.addInitScript(id => localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify([id])), duplicate.id);
-  await page.route("**/feed.json", route => route.fulfill({ json: payload }));
-  await page.goto(url);
-  const cards = page.locator(".story-card:not(.skeleton)");
-  await expect(cards).toHaveCount(1);
-  await expect(cards.first()).toContainText(lead.title);
-  const related = cards.first().getByText("Related coverage (1)", { exact: true });
-  await related.click();
-  await expect(cards.first().getByRole("link", { name: duplicate.title })).toHaveAttribute("href", duplicate.url);
-  await page.getByRole("button", { name: /Pinned/ }).click();
-  await expect(cards).toHaveCount(1);
-  await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+test("AI groups hide the secondary card from Latest but preserve its pin", async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const page = await context.newPage();
+    const url = fixtureUrls.mobile_url;
+    const payload = await (await page.request.get(`${url}feed.json`)).json();
+    const [lead, duplicate] = payload.articles;
+    duplicate.ai_grouped_into = lead.id;
+    duplicate.summary = "The secondary mentions a uniquely searchable nebula color.";
+    lead.related = [{ title: duplicate.title, url: duplicate.url, source: duplicate.source, published_at: duplicate.published_at }];
+    await page.addInitScript(id => localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify([id])), duplicate.id);
+    await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await page.goto(url);
+    const cards = page.locator(".story-card:not(.skeleton)");
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toContainText(lead.title);
+    const related = cards.first().getByText("Related coverage (1)", { exact: true });
+    await related.click();
+    await expect(cards.first().getByRole("link", { name: duplicate.title })).toHaveAttribute("href", duplicate.url);
+    await page.getByRole("searchbox").fill("nebula");
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await page.getByRole("searchbox").fill("");
+    await page.getByRole("button", { name: /Pinned/ }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await page.getByRole("button", { name: /Latest/ }).click();
+    payload.articles.push({ ...duplicate, id: "new-hidden-secondary" });
+    payload.articles[0].title = "Updated grouped lead";
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(cards.first().getByRole("heading")).toHaveText("Updated grouped lead");
+    await expect(page.locator("#new-stories")).toBeHidden();
+  } finally { await context.close(); }
 });
 
 test("mobile periodically checks the feed while it remains visible", async ({ browser }) => {
