@@ -1,0 +1,19 @@
+[
+  {"id":"tool-engine-release","title":"Unreal Engine 5.8 is now available","category":"Tools & Updates"},
+  {"id":"tool-plugin-ja","title":"Blender向けプラグインを公開、リグの一括編集に対応","category":"Tools & Updates"},
+  {"id":"tool-game-sdk","title":"Unity releases its multiplayer game SDK","category":"Tools & Updates"},
+  {"id":"tutorial-engine-release","title":"How to light a small set in Unreal Engine 5.8","category":"Tutorials & Breakdowns"},
+  {"id":"tutorial-production-ja","title":"アニメ映画の制作工程を解説するBlenderメイキング","category":"Tutorials & Breakdowns"},
+  {"id":"tutorial-studio","title":"A studio's production breakdown of a hand-painted film sequence","category":"Tutorials & Breakdowns"},
+  {"id":"research-tool","title":"A new paper presents a novel method for temporal rendering in Blender","category":"Research & Techniques"},
+  {"id":"research-ja","title":"流体シミュレーションの新手法に関する研究論文を発表","category":"Research & Techniques"},
+  {"id":"research-benchmark","title":"Rendering benchmark compares temporal noise across three sampling methods","category":"Research & Techniques"},
+  {"id":"news-game-engine","title":"A new Unreal Engine game releases its first gameplay trailer","category":"Game & Animation News"},
+  {"id":"news-film-ja","title":"長編アニメ映画の劇場公開日が発表","category":"Game & Animation News"},
+  {"id":"news-festival","title":"Animation festival announces its 2027 lineup","category":"Game & Animation News"},
+  {"id":"business-publisher","title":"Publisher announces layoffs across its game development studio","category":"Business & Careers"},
+  {"id":"business-tool-ja","title":"CGツール開発会社を買収、既存製品の提供は継続","category":"Business & Careers"},
+  {"id":"business-technical-team","title":"VFX studio is hiring a lead Houdini artist","category":"Business & Careers"},
+  {"id":"unknown-houdini","title":"A conversation about Houdini and the future of CG","category":"Needs review"},
+  {"id":"unknown-ja","title":"ある制作スタジオのこれから","category":"Needs review"}
+]
