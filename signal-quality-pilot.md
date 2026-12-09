@@ -25,3 +25,34 @@ python -m cg_signal.signal_pilot --embeddings "$scratch/response.json" --thresho
 The request contains only the existing committed public headline fixture, in a fixed order. Use the response from that exact request; regenerate it after changing the corpus. Do not commit embedding responses or send desktop history, custom feeds or full article bodies. See [model schema and pricing](https://developers.cloudflare.com/workers-ai/models/bge-m3/).
 
 An embedding suggestion is a **candidate for human review**, not a confirmed duplicate. The report counts correct suggestions and false suggestions separately, without overriding any existing match. Before considering live changes, label a separate unseen sample (including similar titles about different versions, events and tutorials), measure precision and missed matches, and review source attribution and bookmark continuity. Compare categories with human labels on that sample before relabeling the feed.
+
+## Qwen pair and category review
+
+This is a second, manual shadow evaluation. Write labels before inference. Include true duplicates, shared-subject stories that must stay separate, and pairs with genuinely insufficient evidence. Include ordinary categories and headlines for which **Needs review** is correct. Use only public RSS titles and short excerpts. If a clustered article's displayed excerpt may have come from another cluster member, omit it rather than misattribute it.
+
+Use a labeled JSON corpus such as:
+
+```json
+{
+  "pairs": [{"id":"pair-01","gold":"same","left":{"title":"Example Studio releases Model Kit 4.5"},"right":{"title":"Example StudioがModel Kit 4.5を公開"}}],
+  "categories": [{"id":"category-01","gold":"Tools & Updates","article":{"title":"Example Studio releases Model Kit 4.5"}}]
+}
+```
+
+Optional article fields: `excerpt` (up to 280 characters) and `published_at` (ISO 8601 with a time zone). Pair labels: `same`, `different`, `uncertain`. Category labels: `Tools & Updates`, `Tutorials & Breakdowns`, `Research & Techniques`, `Game & Animation News`, `Business & Careers`, `Needs review`. IDs should be neutral, not encode the expected answer. From the repository root, using Bash and a CLI profile with Workers AI permission:
+
+```sh
+scratch=$(mktemp -d)
+python -m cg_signal.qwen_shadow prepare labels.json "$scratch/run"
+for request in "$scratch"/run/*.request.json; do
+  cf ai run @cf/qwen/qwen3.8-27b --profile cg-signal-ai --body "$(cat "$request")" \
+    > "${request%.request.json}.response.json" || exit 1
+done
+python -m cg_signal.qwen_shadow score labels.json "$scratch/run"
+```
+
+The pinned project CLI also supports `--body "@$request"` if a large request is too long for an inline Windows argument. Only title/excerpt/date and the ID reach the model; labels remain local. The scorer rejects missing, truncated, wrong-model or invalid decisions and separately counts known false matches and proposed merges of an uncertain pair. Request filenames include a payload fingerprint to avoid accidentally scoring responses for a different batch. Keep raw responses and publisher excerpts out of Git.
+
+### Holdout result (December 9 public release)
+
+On a second hand-labeled sample, the headline rules matched 3/8 same-event pairs and wrongly matched 3/12 known different-event pairs. Qwen got all 20 determinate pairs right, but called one of the two ambiguous pairs a match and the other different; **it did not abstain on either**. The category rubric agreed with 8/30 human labels; Qwen agreed with 25/30 and assigned a category to all four roundup/ambiguous items labeled **Needs review**. The seven Qwen requests used about 526 neurons. This sample is small and includes repeated game franchises, so it cannot establish general precision or recall. Keep all Qwen decisions advisory; don't auto-merge or replace the live filters from this evidence.
