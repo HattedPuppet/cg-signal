@@ -80,3 +80,18 @@ python -m cg_signal.review_queue render "$scratch/queue"
 ```
 
 Open `review.html` locally. Duplicate pairs where the model disagrees with today's grouping or reports uncertainty are listed first. Its suggestions do not preselect your answers. **Download decisions** saves a file you can reopen with `python -m cg_signal.review_queue render "$scratch/queue" --reviews path/to/cg-signal-review-decisions.json`. The download matches only the original queue. There is no automatic submission or browser storage. Keep input files, Qwen responses, and review exports out of Git.
+
+## Optional automatic categories in the publisher
+
+Once enabled, the GitHub build on `main` can classify up to 24 recently published stories per run. Qwen gets only public titles and short RSS excerpts; it does not receive private sources, saved items, article URL fields, or full articles. A public headline or excerpt can still contain a URL as text. For a clustered story the excerpt is omitted, because it may belong to another source. The model can abstain. An accepted category must be on the allowlist and accompanied by a quote present in the input. Exact citation is not proof of correct classification; this rollout changes labeling only, not what stories appear.
+
+The published copy includes a `story_type` field for accepted labels, and maps it onto the existing three lane filters: Tools & Updates, Tutorials & Breakdowns, and Research & Techniques → Tech & Development; Game & Animation News → Industry; Business & Careers → Business. No software tags, article IDs, publisher links, ordering or duplicate clusters are changed. The bookmark lookup files remain byte-for-byte identical to the baseline, so saved-only archive cards may retain their original category. The existing publisher cache retains the deterministic baseline for rollback. Invalid decisions leave the baseline label in place. If the optional AI step cannot produce a valid copy, the normal release is uploaded instead.
+
+### Activation and rollback
+
+1. After the workflow change is reviewed and merged, create a [Workers AI account API token](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) for the intended Cloudflare account. The local `cg-signal-ai` OAuth profile is not available to GitHub's runner. Do not copy that profile or reuse the Worker deploy credential.
+2. In **GitHub → Settings → Secrets and variables → Actions**, save the scoped token as the `CG_SIGNAL_WORKERS_AI_TOKEN` repository secret. Set the `CG_SIGNAL_WORKERS_AI_ACCOUNT_ID` repository variable to the account ID, and set `CG_SIGNAL_AI_CATEGORIES` to `1` to opt in. The token is available only to the optional build step; neither the cache nor Pages receives it. Never commit or paste the token in chat. The shipped step runs only on `main`; repository secrets can still be referenced by someone who can modify trusted workflows. Keep repository write access restricted.
+3. Run the existing **Refresh mobile signal** workflow on `main`. Leave `discard_history` off. Check the classification step and verify the public JSON has `story_type` values. The private Cloudflare reader uses the same release automatically; no Cloudflare redeploy is needed. Check Workers AI usage during the rollout. The request cap limits the work per workflow, not the account's total bill.
+4. To turn off AI categories, unset `CG_SIGNAL_AI_CATEGORIES` or set it to `0`, then rerun the publisher. The deterministic baseline was saved before enrichment, so the next release will not retain AI lane overrides. This does not alter bookmarks or disable collection.
+
+Automatic duplicate grouping remains off.
