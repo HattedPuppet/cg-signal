@@ -464,9 +464,7 @@ function latestPool(inWindow) {
     if (state.lane !== "All" && (article.lane || "Tech & Development") !== state.lane) return false;
     return searchMatches(article);
   });
-  if (!cloudMode || !state.search.trim()) return matching;
-  const leads = new Set(applyFacetFilters(matching).map(article => article.id));
-  return matching.filter(article => !article.ai_grouped_into || !leads.has(article.ai_grouped_into));
+  return matching;
 }
 
 function productionTopicsActive() {
@@ -551,7 +549,12 @@ async function loadHistory({ append = false } = {}) {
 }
 
 function filteredArticles(pool) {
-  if (state.view === "all") return applyFacetFilters(pool);
+  if (state.view === "all") {
+    const matching = applyFacetFilters(pool);
+    if (!cloudMode || !state.search.trim()) return matching;
+    const leads = new Set(matching.map(article => article.id));
+    return matching.filter(article => !article.ai_grouped_into || !leads.has(article.ai_grouped_into));
+  }
   if (state.view === "saved") return state.historyArticles.filter(article => state.saved.has(article.id));
   return state.historyArticles;
 }

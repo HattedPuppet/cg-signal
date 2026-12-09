@@ -20,14 +20,14 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
 
   const searchActive = Boolean(search?.trim());
   const byId = searchActive ? new Map(articles.map(article => [article.id, article])) : null;
-  const leadMatches = id => {
+  const leadMatches = (id, categoryChoice = category) => {
     const lead = byId?.get(id);
     if (!lead || (privateSnapshot && lead.catalog_saved_only)) return false;
     const ids = articleSourceIds(lead);
     return !(ids.size && disabledSources.size && [...ids].every(sourceId => disabledSources.has(sourceId)))
       && (source === "All" || ids.has(source))
       && (lane === "All" || lane === lead.lane)
-      && (category === "All" || articleCategories(lead).includes(category))
+      && (categoryChoice === "All" || articleCategories(lead).includes(categoryChoice))
       && searchMatches(lead) && articleWithinPublicationWindow(lead, timeWindow, now);
   };
   for (const article of articles) {
@@ -35,9 +35,17 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     if (ids.size && disabledSources.size && [...ids].every(id => disabledSources.has(id))) continue;
     const isPinned = pinned.has(article.id);
     if (isPinned) result.pinnedCount++;
+    const inWindow = !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
     const inView = view === "pinned" ? isPinned
-      : (!article.ai_grouped_into || (searchActive && !leadMatches(article.ai_grouped_into))) &&
-        !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
+      : (!article.ai_grouped_into || (searchActive && !leadMatches(article.ai_grouped_into))) && inWindow;
+    if (!inView && view !== "pinned" && searchActive && article.ai_grouped_into && inWindow
+        && (lane === "All" || lane === article.lane) && (source === "All" || ids.has(source)) && searchMatches(article)) {
+      // Count each facet as if it were selected. Its result may reveal a
+      // secondary even when the All-category view shows only the lead.
+      for (const name of articleCategories(article)) {
+        if (!leadMatches(article.ai_grouped_into, name)) increment(result.categories, name);
+      }
+    }
     if (inView) {
       result.laneTotal++;
       increment(result.lanes, article.lane);
