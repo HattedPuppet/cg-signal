@@ -56,3 +56,27 @@ The pinned project CLI also supports `--body "@$request"` if a large request is 
 ### Holdout result (December 9 public release)
 
 On a second hand-labeled sample, the headline rules matched 3/8 same-event pairs and wrongly matched 3/12 known different-event pairs. Qwen got all 20 determinate pairs right, but called one of the two ambiguous pairs a match and the other different; **it did not abstain on either**. The category rubric agreed with 8/30 human labels; Qwen agreed with 25/30 and assigned a category to all four roundup/ambiguous items labeled **Needs review**. The seven Qwen requests used about 526 neurons. This sample is small and includes repeated game franchises, so it cannot establish general precision or recall. Keep all Qwen decisions advisory; don't auto-merge or replace the live filters from this evidence.
+
+## Local review queue for a public release
+
+The unlabeled review queue does not ask for ground truth before creating candidates. It samples up to 360 recent public cards, audits a subset of already-grouped stories, looks for separate cards sharing uncommon headline terms within five days, and samples up to 16 cards across sources for category review. Candidate discovery is deliberately limited: it will miss some matches, particularly across languages without shared names or terms. If a card is already clustered, its combined excerpt is omitted from model input. The queue is not sent to the hosted readers, GitHub workflow, or database.
+
+Prepare a local queue from the published Pages file (Bash; use a new directory per release):
+
+```sh
+scratch=$(mktemp -d)
+curl --fail --silent --show-error https://hattedpuppet.github.io/cg-signal/feed.json -o "$scratch/feed.json"
+python -m cg_signal.review_queue prepare "$scratch/feed.json" "$scratch/queue"
+```
+
+You can already open `review.html` and make decisions manually. To overlay Qwen suggestions, run the emitted requests (the pinned project CLI accepts `@file`; see the inline alternative above):
+
+```sh
+for request in "$scratch"/queue/*.request.json; do
+  cf ai run @cf/qwen/qwen3.8-27b --profile cg-signal-ai --body "@$request" \
+    > "${request%.request.json}.response.json" || exit 1
+done
+python -m cg_signal.review_queue render "$scratch/queue"
+```
+
+Open `review.html` locally. Duplicate pairs where the model disagrees with today's grouping or reports uncertainty are listed first. Its suggestions do not preselect your answers. **Download decisions** saves a file you can reopen with `python -m cg_signal.review_queue render "$scratch/queue" --reviews path/to/cg-signal-review-decisions.json`. The download matches only the original queue. There is no automatic submission or browser storage. Keep input files, Qwen responses, and review exports out of Git.
