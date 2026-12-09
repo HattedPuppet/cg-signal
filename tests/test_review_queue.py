@@ -31,6 +31,13 @@ class ReviewQueueTests(unittest.TestCase):
         self.assertEqual(result["pairs"][1]["right"]["excerpt"], "A short public excerpt")
         self.assertEqual(len(result["categories"]), 4)
 
+    def test_titles_are_stripped_before_truncation(self):
+        feed = self.fixture()
+        feed["articles"][0]["title"] = " " * 510 + "LePoly manager release"
+        result = queue.build_queue(feed)
+        self.assertEqual(result["categories"][0]["article"]["title"], "LePoly manager release")
+        self.assertTrue(list(queue.batches(result)))
+
     def test_model_input_excludes_urls_and_candidate_origins(self):
         result = queue.build_queue(self.fixture())
         for _, cases, _, body in queue.batches(result):
@@ -47,6 +54,8 @@ class ReviewQueueTests(unittest.TestCase):
             response = directory / f"{stem}.response.json"
             response.write_text(json.dumps({"model": "wrong-model"}), encoding="utf-8")
             self.assertEqual(queue.suggestions(result, directory)[0], {})
+            response.write_text('[' * 20_000 + '0' + ']' * 20_000, encoding="utf-8")
+            self.assertEqual(queue.suggestions(result, directory), ({}, [key for key, *_ in queue.batches(result)]))
             response.write_text(json.dumps({"model": MODEL, "choices": [{"finish_reason": "stop", "message": {
                 "content": '{"decisions":{"p001":"different","p002":"uncertain"}}',
             }}]}), encoding="utf-8")

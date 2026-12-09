@@ -66,7 +66,7 @@ def public_story(value, *, clustered: bool = False) -> dict | None:
     if (clustered or not isinstance(excerpt, str) or "\x00" in excerpt or excerpt.endswith((".jpg", ".png"))
             or excerpt.strip() in {"3D人-3dnchu-", ""}):
         excerpt = ""
-    record = {"title": title[:500], "excerpt": excerpt[:230], "url": url}
+    record = {"title": title.strip()[:500], "excerpt": excerpt[:230], "url": url}
     date = safe_date(value.get("published_at"))
     if date:
         record["published_at"] = date
@@ -150,7 +150,7 @@ def suggestions(queue: dict, directory: Path) -> tuple[dict, list[str]]:
         path = directory / f"{stem}.response.json"
         try:
             known.update(response_decisions(read_json(path), cases, kind))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             unavailable.append(stem)
     return known, unavailable
 

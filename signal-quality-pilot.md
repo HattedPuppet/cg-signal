@@ -79,4 +79,4 @@ done
 python -m cg_signal.review_queue render "$scratch/queue"
 ```
 
-Open `review.html` locally. Cases where the model disagrees with today's grouping, or reports uncertainty, are listed first. Its suggestions do not preselect your answers. **Download decisions** saves a file you can reopen with `python -m cg_signal.review_queue render "$scratch/queue" --reviews path/to/cg-signal-review-decisions.json`. The download matches only the original queue. There is no automatic submission or browser storage. Keep input files, Qwen responses, and review exports out of Git.
+Open `review.html` locally. Duplicate pairs where the model disagrees with today's grouping or reports uncertainty are listed first. Its suggestions do not preselect your answers. **Download decisions** saves a file you can reopen with `python -m cg_signal.review_queue render "$scratch/queue" --reviews path/to/cg-signal-review-decisions.json`. The download matches only the original queue. There is no automatic submission or browser storage. Keep input files, Qwen responses, and review exports out of Git.
