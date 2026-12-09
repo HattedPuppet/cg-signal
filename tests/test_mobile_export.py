@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import tempfile
@@ -72,6 +73,27 @@ class MobileExportTests(unittest.TestCase):
         self.assertNotIn("private-request-validator", serialized)
         self.assertNotIn("connection detail", serialized)
         self.assertEqual(result["unavailable_sources"], ["Example"])
+
+    def test_build_publishes_a_public_bookmark_record_and_matching_briefing(self):
+        payload = self.fixture()
+        article = payload["articles"][0]
+        article["title"] = "制作ワークフロー"
+        article["url"] = "https://example.com/制作"
+        key = b'[' + json.dumps(article["source_id"]).encode() + b',' + json.dumps(article["url"], ensure_ascii=False).encode() + b']'
+        with tempfile.TemporaryDirectory() as directory:
+            output = build_mobile.build_site(Path(directory) / "site", payload)
+            feed = json.loads((output / "feed.json").read_text(encoding="utf-8"))
+            path = output / "catalog-records" / f"{hashlib.sha256(key).hexdigest()}.json"
+            raw = path.read_text(encoding="utf-8")
+            record = json.loads(raw)
+            self.assertEqual(record["collector_id"], feed["articles"][0]["id"])
+            self.assertEqual(record["title"], article["title"])
+            self.assertEqual(record["published_at"], "2026-07-16T09:00:00.000000+00:00")
+            self.assertNotIn("private_note", raw)
+            self.assertNotIn("excerpt", record)
+            briefing = json.loads((output / "briefing.json").read_text(encoding="utf-8"))
+            self.assertEqual(briefing["generated_at"], feed["generated_at"])
+            self.assertEqual(briefing["articles"][0]["id"], record["collector_id"])
 
     def test_sanitizer_normalizes_null_nested_values_and_drops_bad_urls(self):
         payload = self.fixture()
