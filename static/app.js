@@ -825,7 +825,7 @@ function render() {
     }
     renderSources(sources);
   }
-  const inWindow = state.articles.filter(articleWithinTimeWindow);
+  const inWindow = state.articles.filter(article => (!cloudMode || !article.ai_grouped_into) && articleWithinTimeWindow(article));
   const pool = state.view === "all" ? latestPool(inWindow) : [];
   if (elements.cloudHistoryScope) elements.cloudHistoryScope.hidden = state.view !== "history";
   renderFacetFilters(pool);
@@ -905,7 +905,7 @@ function render() {
 function renderSources(sources) {
   const counts = new Map();
   for (const article of state.articles) {
-    if (!articleWithinTimeWindow(article)) continue;
+    if ((cloudMode && article.ai_grouped_into) || !articleWithinTimeWindow(article)) continue;
     for (const id of new Set(article.sources.map(source => source.id))) counts.set(id, (counts.get(id) || 0) + 1);
   }
   elements.sourceFilters.innerHTML = sources

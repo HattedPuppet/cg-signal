@@ -24,7 +24,7 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     const isPinned = pinned.has(article.id);
     if (isPinned) result.pinnedCount++;
     const inView = view === "pinned" ? isPinned
-      : !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
+      : !article.ai_grouped_into && !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
     if (inView) {
       result.laneTotal++;
       increment(result.lanes, article.lane);

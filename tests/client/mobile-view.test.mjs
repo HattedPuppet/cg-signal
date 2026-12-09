@@ -23,6 +23,12 @@ test("phone facets exclude only their own selection and preserve card order", ()
   assert.equal(partial.pinnedCount, 1);
 });
 
+test("private Latest hides the grouped secondary but Pins keeps it addressable", () => {
+  const feed = [articles[0], { ...articles[1], ai_grouped_into: "a" }];
+  assert.deepEqual(ids(selectMobileView(feed, filters, { now, privateSnapshot: true })), ["a"]);
+  assert.deepEqual(ids(selectMobileView(feed, { ...filters, view: "pinned", pinned: new Set(["b"]) }, { now, privateSnapshot: true })), ["b"]);
+});
+
 test("Pins bypass recency without leaking saved-only cards into private Latest or inflating private source counts", () => {
   const savedOnly = { ...articles[0], id: "old", catalog_saved_only: true, published_at: "2026-05-10T10:00:00Z" };
   const feed = [savedOnly, ...articles];

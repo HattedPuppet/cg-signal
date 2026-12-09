@@ -790,6 +790,15 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await expect(mobileSaved.locator(".story-card:not(.skeleton)").filter({ hasText: baseline.articles[1].title })).toBeVisible();
     await expect(mobileSaved.locator(".story-card:not(.skeleton)").filter({ hasText: baseline.articles[0].title })).toHaveCount(0);
     await mobileSaved.close();
+    const grouped = { ...baseline, articles: baseline.articles.map((article, index) => index
+      ? { ...article, ai_grouped_into: baseline.articles[0].id } : article) };
+    await desktop.route("**/feed.json", route => route.fulfill({ headers: { "X-CG-Signal-Snapshot": "1" }, json: grouped }));
+    await desktop.getByRole("button", { name: "Check for a newer snapshot" }).click();
+    await expect(desktopStories).toHaveCount(1);
+    await ensureSidebar();
+    await desktop.getByRole("button", { name: /^Learning library/ }).click();
+    await expect(second.getByRole("button", { name: "Remove from saved" })).toBeEnabled();
+    await desktop.unroute("**/feed.json");
     await desktop.route("**/api/v1/saved/feed", route => route.fulfill({ status: 401 }));
     await desktop.getByRole("button", { name: "Check for a newer snapshot" }).click();
     await expect(desktop.getByRole("link", { name: "Sign in again" })).toBeVisible();
