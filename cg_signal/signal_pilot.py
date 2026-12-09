@@ -99,7 +99,7 @@ def dedupe_report(corpus: dict, vectors: dict | None = None, *, threshold: float
                "episode_conflict": conflict, "guarded_match": existing_match and not conflict}
         if vectors is not None:
             score = sum(a * b for a, b in zip(vectors[left["title"]], vectors[right["title"]], strict=True))
-            row.update(similarity=round(score, 4), suggest_for_review=not existing_match and not conflict and score >= threshold)
+            row.update(similarity=score, suggest_for_review=not existing_match and not conflict and score >= threshold)
         rows.append(row)
     positives = [row for row in rows if row["expected_same_story"]]
     negatives = [row for row in rows if not row["expected_same_story"]]

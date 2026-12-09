@@ -18,7 +18,7 @@ With the official `cf` CLI (or the pinned CLI in the Cloudflare lab) and an exis
 ```sh
 scratch=$(mktemp -d)
 python -m cg_signal.signal_pilot --embedding-request > "$scratch/request.json"
-cf ai run @cf/baai/bge-m3 --body "@$scratch/request.json" > "$scratch/response.json"
+cf ai run @cf/baai/bge-m3 --body "$(cat "$scratch/request.json")" > "$scratch/response.json"
 python -m cg_signal.signal_pilot --embeddings "$scratch/response.json" --threshold 0.80
 ```
 
