@@ -40,6 +40,8 @@ class AutomaticGroupingTests(unittest.TestCase):
         for other in [release(3, "Clip Studio Paint 5.3 has been released"),
                       release(3, "Clip Studio Paint 5.2 beta released"),
                       release(3, "Clip Studio Paint 5.2-rc1 released"),
+                      release(3, "Clip Studio Paint 5.2 RC1を公開"),
+                      release(3, "Clip Studio Paint 5.2 リリース候補を公開"),
                       release(3, "Aseprite introduces 5.2 released"),
                       release(3, "Clip Studio Paint 5.2 tutorial released"),
                       release(3, "Aseprite 5.2 released"),
@@ -53,6 +55,12 @@ class AutomaticGroupingTests(unittest.TestCase):
 
     def test_generic_shared_verbs_are_not_product_matches(self):
         payload = feed(release(1, "Blender introduces 4.2 released"), release(2, "Aseprite introduces 4.2 released"))
+        self.assertIs(grouping.group(payload, {}, lambda *_a, **_k: self.fail("should not call Qwen")), payload)
+
+    def test_overlong_product_phrases_do_not_match_only_by_their_tail(self):
+        one = release(1, "Foundry Creative Studio Color Motion Render Tool 4.2 released")
+        two = release(2, "Autodesk Creative Studio Color Motion Render Tool 4.2 released")
+        payload = feed(one, two)
         self.assertIs(grouping.group(payload, {}, lambda *_a, **_k: self.fail("should not call Qwen")), payload)
 
     def test_reposts_must_match_the_entire_public_summary(self):

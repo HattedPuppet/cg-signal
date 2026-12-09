@@ -25,8 +25,8 @@ PROMPT = (
 VERSIONS = re.compile(r"(?<![\w.])v?(\d{1,3}(?:\.\d{1,3}){1,3})(?![a-z\d.])|(?<=[^\x00-\x7f])v?(\d{1,3}(?:\.\d{1,3}){1,3})(?![a-z\d.])")
 VERSION_VARIANT = re.compile(r"\d+(?:\.\d+)+[a-z]|\bv\d+\b(?!\.)")
 RELEASE = re.compile(r"\b(?:releas(?:e|es|ed)|ships?|available|launch(?:es|ed)?|updates?)\b|リリース|公開|配信|アップデート|追加")
-NOT_RELEASE = re.compile(r"\b(?:beta|alpha|preview|nightly|candidate|rc\d*|tutorial|vs|versus|workshop|roadmap|hands-on|roundup)\b|ベータ|プレビュー|チュートリアル|先行|作り方|メイキング|比較|まとめ")
-PRODUCT_PREFIX = re.compile(r"([a-z][a-z0-9]*(?:[ -]+[a-z][a-z0-9]*){0,5})[ \t\"'’」:：_-]*$")
+NOT_RELEASE = re.compile(r"\b(?:beta|alpha|preview|nightly|candidate|tutorial|vs|versus|workshop|roadmap|hands-on|roundup)\b|(?<![a-z0-9])rc[ -]?\d*(?![a-z0-9])|ベータ|プレビュー|リリース候補|候補版|開発版|チュートリアル|先行|作り方|メイキング|比較|まとめ")
+PRODUCT_PREFIX = re.compile(r"([a-z][a-z0-9]*(?:[ -]+[a-z][a-z0-9]*)*)[ \t\"'’」:：_-]*$")
 PRODUCT_NOISE = {"introduces", "announces", "available", "release", "releases", "released", "latest", "update", "updates", "official", "features", "rendering", "graphics", "software", "developer", "workflow", "support", "edition"}
 
 
@@ -45,7 +45,8 @@ def release_signature(row: dict):
     product = " ".join(prefix[1].split())
     # Exact product phrase immediately before the version. Sharing generic words
     # elsewhere in two titles is not a product match.
-    if len(product) < 5 or any(word in PRODUCT_NOISE for word in product.split()):
+    words = product.split()
+    if len(product) < 5 or len(words) > 6 or any(word in PRODUCT_NOISE for word in words):
         return None
     return match[1] or match[2], product
 

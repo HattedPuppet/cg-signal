@@ -250,14 +250,13 @@ function matchesBaseCriteria(article) {
   return matchesSearch(article);
 }
 
-function matchesBaseFilters(article) {
-  if (!matchesBaseCriteria(article)) return false;
-  if (state.view === "pinned" || !article.ai_grouped_into) return true;
-  if (!state.search.trim()) return false;
-  // A query can match only the secondary's excerpt. Reveal that original
-  // card if the lead wouldn't satisfy the current search and filters.
-  const lead = state.articles.find(other => other.id === article.ai_grouped_into);
-  return !lead || !matchesBaseCriteria(lead) || !matchesCategory(lead);
+function matchingCards(rows, predicate) {
+  const matches = rows.filter(predicate);
+  if (state.view === "pinned") return matches;
+  if (!state.search.trim()) return matches.filter(article => !article.ai_grouped_into);
+  // Reveal a matching secondary only when its lead isn't in the same result set.
+  const ids = new Set(matches.map(article => article.id));
+  return matches.filter(article => !article.ai_grouped_into || !ids.has(article.ai_grouped_into));
 }
 
 function matchesCategory(article) {
@@ -272,12 +271,12 @@ function chronologicalArticles(articles) {
 }
 
 function visibleArticles() {
-  return chronologicalArticles(state.articles.filter((article) => matchesBaseFilters(article) && matchesCategory(article)));
+  return chronologicalArticles(matchingCards(state.articles, article => matchesBaseCriteria(article) && matchesCategory(article)));
 }
 
 function categoryCounts() {
   const counts = new Map();
-  state.articles.filter(matchesBaseFilters).forEach((article) => {
+  matchingCards(state.articles, matchesBaseCriteria).forEach((article) => {
     articleCategories(article).forEach((category) => counts.set(category, (counts.get(category) || 0) + 1));
   });
   return counts;
@@ -292,7 +291,7 @@ function syncControlValues() {
 function renderCategories() {
   const counts = categoryCounts();
   const categories = SOFTWARE_GROUP_ORDER.filter((category) => counts.has(category) || category === state.category);
-  const allCount = state.articles.filter(matchesBaseFilters).length;
+  const allCount = matchingCards(state.articles, matchesBaseCriteria).length;
   const markup = ["All", ...categories].map((category) => {
     const active = category === state.category;
     const label = category === "All" ? "All categories" : category;
@@ -304,8 +303,8 @@ function renderCategories() {
 }
 
 function sourceContext() {
-  const articles = state.articles.filter((article) => {
-    if (state.view !== "pinned" && !matchesLatestWindow(article)) return false;
+  const articles = matchingCards(state.articles, (article) => {
+    if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
     if (!articleHasEnabledSource(article)) return false;
     if (state.lane !== "All" && article.lane !== state.lane) return false;
     if (!matchesSearch(article)) return false;
@@ -398,10 +397,9 @@ function updateStoryCard(card, article) {
 
 function renderNewStoriesBanner() {
   const knownIds = new Set(state.articles.map((article) => article.id));
-  const count = (state.pendingPayload?.articles || []).filter((article) => (
-    articleIsPublishable(article) && !knownIds.has(article.id)
-    && matchesBaseFilters(article) && matchesCategory(article)
-  )).length;
+  const count = matchingCards(state.pendingPayload?.articles || [], article =>
+    articleIsPublishable(article) && matchesBaseCriteria(article) && matchesCategory(article)
+  ).filter(article => !knownIds.has(article.id)).length;
   elements.newStories.hidden = state.view !== "latest" || count === 0;
   elements.newStories.textContent = `${count} new ${count === 1 ? "story" : "stories"} · Show latest`;
 }

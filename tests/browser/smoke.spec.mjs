@@ -593,6 +593,7 @@ test("AI groups hide the secondary card from Latest but preserve its pin", async
     await page.getByRole("searchbox").fill("nebula");
     await expect(cards).toHaveCount(1);
     await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await expect(page.locator('[data-source-option="All"] strong')).toHaveText("1");
     await page.getByRole("searchbox").fill("");
     await page.getByRole("button", { name: /Pinned/ }).click();
     await expect(cards).toHaveCount(1);
