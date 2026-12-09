@@ -10,15 +10,25 @@ import {
   softwareGroup,
   articleCategories as articleSoftwareCategories,
   articleTopics,
-  matchesSearch as matchesSearchQuery,
+  facetCounts,
+  compileSearch,
   articleWithinPublicationWindow,
+  availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";
+const cloudMode = Boolean(document.querySelector('meta[name="cg-signal-cloud-desktop"]'));
+let cloudAdapter;
+const cloudApi = cloudMode ? import("./cloud-dashboard.mjs").then(({ cloudDashboard }) => {
+  cloudAdapter = cloudDashboard(showCloudSignIn);
+  return cloudAdapter;
+}) : null;
+let cloudSessionEnded = false;
 
 async function apiFetch(url, options = {}) {
+  if (cloudApi) return (await cloudApi).fetch(url, options, { savedIds: state.saved });
   const headers = new Headers(options.headers || {});
   headers.set("X-CG-Signal-Token", apiToken);
   return fetch(url, {
@@ -86,9 +96,18 @@ const state = {
   knownArticleIds: new Set(),
   knownSourceIds: new Set(),
   firstFeedLoaded: false,
-  sessionCutoff: parseStoredDate(localStorage.getItem(storageKeys.lastVisit)),
+  sessionCutoff: cloudMode ? new Date(Date.now() - 86400000) : parseStoredDate(localStorage.getItem(storageKeys.lastVisit)),
   sessionStartedAt: new Date().toISOString(),
 };
+
+let snapshotWindowPreference = state.timeWindow;
+let snapshotWindowChosen = false;
+
+function recoverSnapshotWindow() {
+  if (cloudMode && !snapshotWindowChosen) {
+    state.timeWindow = availablePublicationWindow(state.articles, snapshotWindowPreference);
+  }
+}
 
 let stateSaveTimer = null;
 let stateSaveInFlight = false;
@@ -96,6 +115,11 @@ let stateSaveGeneration = 0;
 let stateSaveCommittedGeneration = 0;
 let stateSaveDirty = false;
 let stateSaveSnapshot = null;
+const cloudBookmarksPending = new Map();
+let cloudNavigationPending = false;
+let cloudBookmarkFailureRevision = 0;
+let cloudSourceView;
+const cloudBookmarkKey = article => JSON.stringify([article.source_id, article.url]);
 let backgroundRefreshTimer = null;
 let feedRefreshWaitPending = false;
 let thumbnailRefreshWaitPending = false;
@@ -108,6 +132,7 @@ const elements = {
   appShell: document.querySelector(".app-shell"),
   sidebarToggle: document.querySelector("#sidebar-toggle"),
   grid: document.querySelector("#story-grid"),
+  moreLatest: document.querySelector("#more-latest"),
   stories: document.querySelector("#stories"),
   empty: document.querySelector("#empty-state"),
   sourceFilters: document.querySelector("#source-filters"),
@@ -129,6 +154,8 @@ const elements = {
   layout: document.querySelector("#layout-toggle"),
   notice: document.querySelector("#notice"),
   userStateStatus: document.querySelector("#user-state-status"),
+  cloudBookmarkStatus: document.querySelector("#bookmark-toast"),
+  cloudHistoryScope: document.querySelector("#cloud-history-scope"),
   sortLabel: document.querySelector("#sort-label"),
   manageSources: document.querySelector("#manage-sources"),
   sourceManagerPanel: document.querySelector("#source-manager-panel"),
@@ -281,7 +308,8 @@ async function loadUserState() {
     const response = await apiFetch("/api/state");
     if (!response.ok) throw new Error(`State request failed (${response.status})`);
     const stored = await response.json();
-    state.saved = new Set(Array.isArray(stored.saved) ? stored.saved : []);
+    if (cloudMode) syncCloudBookmarks();
+    else state.saved = new Set(Array.isArray(stored.saved) ? stored.saved : []);
     state.mutedSources = new Set(Array.isArray(stored.muted_sources) ? stored.muted_sources : []);
     state.userStateStatus = "ready";
     state.userStateError = null;
@@ -305,8 +333,9 @@ function userStateReady() {
 function renderUserStateControls() {
   const unavailable = !userStateMutationAllowed();
   document.querySelectorAll("[data-save-id], [data-source-action]").forEach((control) => {
-    control.disabled = unavailable;
-    control.setAttribute("aria-disabled", String(unavailable));
+    const disabled = unavailable || cloudBookmarksPending.has(control.dataset.cloudBookmark);
+    control.disabled = disabled;
+    control.setAttribute("aria-disabled", String(disabled));
   });
   document.querySelectorAll("#reset-sources, [data-view='saved']").forEach((control) => {
     const feedUnavailable = !state.payload;
@@ -353,10 +382,11 @@ function safeUrl(value = "") {
   }
 }
 
+const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
 function relativeTime(value) {
   const date = new Date(value);
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const intervals = [
     ["year", 31536000],
     ["month", 2592000],
@@ -367,7 +397,7 @@ function relativeTime(value) {
   ];
   for (const [unit, size] of intervals) {
     if (Math.abs(seconds) >= size || unit === "minute") {
-      return formatter.format(Math.round(seconds / size), unit);
+      return relativeFormatter.format(Math.round(seconds / size), unit);
     }
   }
   return "just now";
@@ -387,7 +417,7 @@ function chronologicalSort(left, right) {
 function safeImageUrl(value = "") {
   if (typeof value !== "string" || value === "" || !thumbnailReferenceIsValid(value)) return "#";
   try {
-    const url = new URL(value, document.baseURI);
+    const url = new URL(cloudMode ? `/${value}` : value, document.baseURI);
     if (url.origin !== window.location.origin) return "#";
     return url.href;
   } catch {
@@ -422,40 +452,35 @@ function articleIsNew(article) {
     && new Date(article.published_at).getTime() > state.sessionCutoff.getTime();
 }
 
-function matchesSearch(article, query) {
-  return matchesSearchQuery(article, query, {
-    isStatus: (item, value) => ({
-      saved: state.saved.has(item.id),
-      library: state.saved.has(item.id),
-      new: articleIsNew(item),
-    })[value] || false,
-  });
+function desktopStatusMatches(article, value) {
+  if (value === "new") return articleIsNew(article);
+  return (value === "saved" || value === "library") && state.saved.has(article.id);
 }
 
-function latestPool() {
-  const query = state.search;
-  return state.articles.filter((article) => {
-    if (!articleWithinTimeWindow(article)) return false;
+function latestPool(inWindow) {
+  const searchMatches = compileSearch(state.search, { isStatus: desktopStatusMatches });
+  const matching = inWindow.filter((article) => {
     if (!matchesSource(article)) return false;
     if (state.lane !== "All" && (article.lane || "Tech & Development") !== state.lane) return false;
-    return matchesSearch(article, query);
-  }).sort(chronologicalSort);
+    return searchMatches(article);
+  });
+  return matching;
 }
 
 function productionTopicsActive() {
   return state.software.size === 1 && state.software.has("Production techniques");
 }
 
-function matchesSelection(values, selected) {
-  return selected.size === 0 || values.some((value) => selected.has(value));
+function matchesSelection(article, selected, valuesForArticle) {
+  return selected.size === 0 || valuesForArticle(article).some(value => selected.has(value));
 }
 
 function matchesSoftware(article) {
-  return matchesSelection(articleSoftwareCategories(article), state.software);
+  return matchesSelection(article, state.software, articleSoftwareCategories);
 }
 
 function matchesTopics(article) {
-  return matchesSelection(articleTopics(article), state.topics);
+  return matchesSelection(article, state.topics, articleTopics);
 }
 
 function applyFacetFilters(articles) {
@@ -523,27 +548,15 @@ async function loadHistory({ append = false } = {}) {
   }
 }
 
-function filteredArticles() {
+function filteredArticles(pool) {
   if (state.view === "all") {
-    return applyFacetFilters(latestPool());
+    const matching = applyFacetFilters(pool);
+    if (!cloudMode || !state.search.trim()) return matching;
+    const leads = new Set(matching.map(article => article.id));
+    return matching.filter(article => !article.ai_grouped_into || !leads.has(article.ai_grouped_into));
   }
-
-  if (usesHistoryView()) {
-    return state.historyArticles.filter((article) => {
-      if (state.view === "saved" && !state.saved.has(article.id)) return false;
-      return true;
-    });
-  }
-
-  const query = state.search;
-  return state.articles.filter((article) => {
-    if (!matchesSource(article)) return false;
-    if (state.lane !== "All" && (article.lane || "Tech & Development") !== state.lane) return false;
-    if (state.view === "saved") {
-      if (!state.saved.has(article.id)) return false;
-    }
-    return matchesSearch(article, query);
-  });
+  if (state.view === "saved") return state.historyArticles.filter(article => state.saved.has(article.id));
+  return state.historyArticles;
 }
 
 function sourceStack(article) {
@@ -593,7 +606,9 @@ function sourcePreferenceMenu(article) {
 
 function storyCard(article) {
   const saved = state.saved.has(article.id);
-  const stateUnavailable = !userStateMutationAllowed();
+  const cloudBookmark = cloudMode ? cloudBookmarkKey(article) : "";
+  const cannotBookmark = cloudMode && article.cloud_bookmarkable === false && !saved;
+  const stateUnavailable = !userStateMutationAllowed() || cloudBookmarksPending.has(cloudBookmark) || cannotBookmark;
   const imageUrl = safeImageUrl(article.image);
   const image = imageUrl === "#" ? "" : `<img src="${escapeHtml(imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`;
   const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
@@ -634,7 +649,7 @@ function storyCard(article) {
         <div class="story-footer">
           <div class="source-stack">${sourceStack(article)}<span class="coverage-label">${coverage}</span></div>
           <div class="card-actions">
-            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}" aria-label="${saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
+            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}"${cloudMode ? ` data-cloud-bookmark="${escapeHtml(cloudBookmark)}"` : ""} aria-label="${cannotBookmark ? "Bookmark not available for this story" : saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
             ${sourcePreferenceMenu(article)}
           </div>
         </div>
@@ -644,14 +659,15 @@ function storyCard(article) {
 }
 
 function newSinceDivider(count) {
-  return `<div class="new-since-divider" role="separator"><span>${count} new since your last visit</span></div>`;
+  const label = cloudMode ? "published in the last 24 hours" : "new since your last visit";
+  return `<div class="new-since-divider" role="separator"><span>${count} ${label}</span></div>`;
 }
 
-function latestStoryMarkup(visible) {
-  const newCount = visible.filter(articleIsNew).length;
-  let previousMonth = "";
+function latestStoryMarkup(visible, newCount, start = 0, end = visible.length) {
   const groupByMonth = state.timeWindow === "quarter" && state.view === "all";
-  return visible.map((article, index) => {
+  let previousMonth = groupByMonth && start ? articleMonthKey(visible[start - 1]) : "";
+  return visible.slice(start, end).map((article, offset) => {
+    const index = start + offset;
     const monthKey = groupByMonth ? articleMonthKey(article) : "";
     const monthDivider = monthKey && monthKey !== previousMonth
       ? `<div class="month-divider" role="separator"><span>${escapeHtml(articleMonthLabel(article))}</span></div>`
@@ -690,7 +706,7 @@ function libraryStoryMarkup(visible) {
 function historyControlsMarkup() {
   if (!usesHistoryView()) return "";
   if (state.historyLoading && !state.historyArticles.length) {
-    return `<div class="history-loading" role="status"><span></span> Searching your local history…</div>`;
+    return `<div class="history-loading" role="status"><span></span> ${cloudMode ? "Searching the snapshot…" : "Searching your local history…"}</div>`;
   }
   if (!state.historyHasMore && !state.historyLoading) return "";
   return `
@@ -699,16 +715,6 @@ function historyControlsMarkup() {
         ${state.historyLoading ? "Loading…" : `Load more · ${state.historyArticles.length} of ${state.historyTotal}`}
       </button>
     </div>`;
-}
-
-function facetCounts(articles, valuesForArticle) {
-  const counts = new Map();
-  articles.forEach((article) => {
-    valuesForArticle(article).forEach((value) => {
-      counts.set(value, (counts.get(value) || 0) + 1);
-    });
-  });
-  return counts;
 }
 
 function orderedFacetCategories(counts, selected, order) {
@@ -732,16 +738,18 @@ function renderFacetButtons(element, kind, allLabel, allCount, categories, count
       color: colors[category] || "#d7ff57",
     })),
   ];
+  const focused = element.contains(document.activeElement) ? document.activeElement.dataset[kind] : undefined;
   element.innerHTML = buttons
     .map((button) => {
       const active = button.value === "All" ? selected.size === 0 : selected.has(button.value);
       return `
-        <button class="facet-button ${kind}-button${active ? " is-active" : ""}" type="button" data-${kind}="${escapeHtml(button.value)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(button.color)}">
+        <button class="facet-button ${kind}-button" type="button" data-${kind}="${escapeHtml(button.value)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(button.color)}">
           <span>${escapeHtml(button.label)}</span>
           <strong>${button.count}</strong>
         </button>`;
     })
     .join("");
+  if (focused !== undefined) element.querySelector(`[data-${kind}="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderFacetFilters(pool) {
@@ -755,8 +763,7 @@ function renderFacetFilters(pool) {
     persistFilterSet(storageKeys.topics, state.topics);
   }
 
-  const softwarePool = pool;
-  const softwareCounts = facetCounts(softwarePool, articleSoftwareCategories);
+  const softwareCounts = facetCounts(pool, articleSoftwareCategories);
   SOFTWARE_GROUP_ORDER.forEach((category) => {
     if (!softwareCounts.has(category)) softwareCounts.set(category, 0);
   });
@@ -764,7 +771,7 @@ function renderFacetFilters(pool) {
     elements.softwareFilters,
     "software",
     "All categories",
-    softwarePool.length,
+    pool.length,
     orderedFacetCategories(softwareCounts, state.software, SOFTWARE_GROUP_ORDER),
     softwareCounts,
     state.software,
@@ -786,14 +793,50 @@ function renderFacetFilters(pool) {
   );
 }
 
+// Keep filtering and counts over the whole feed, but only build cards the
+// reader approaches. Append, don't replace, so open details/focus survive.
+const LATEST_BATCH = 48;
+let latestRows = [], latestMounted = 0, latestNewCount = 0, latestContext = "";
+function appendLatest(end = latestMounted + LATEST_BATCH) {
+  if (state.view !== "all" || !state.payload || latestMounted >= latestRows.length) return;
+  end = Math.min(end, latestRows.length);
+  elements.grid.insertAdjacentHTML("beforeend", latestStoryMarkup(latestRows, latestNewCount, latestMounted, end));
+  latestMounted = end;
+  elements.moreLatest.hidden = end >= latestRows.length;
+}
+elements.moreLatest.addEventListener("click", () => {
+  const start = latestMounted;
+  appendLatest();
+  const firstNew = latestRows[start];
+  if (!firstNew) return;
+  setKeyboardSelection(firstNew.id)?.focus({ preventScroll: true });
+});
+if ("IntersectionObserver" in window) {
+  const nearEnd = new IntersectionObserver(entries => {
+    if (entries.at(-1)?.isIntersecting && !elements.moreLatest.hidden && document.activeElement !== elements.moreLatest) appendLatest();
+  }, { rootMargin: "600px" });
+  nearEnd.observe(elements.moreLatest);
+}
+
 function render() {
   if (!state.payload) {
     renderUserStateControls();
     return;
   }
-  const pool = state.view === "all" ? latestPool() : [];
+  if (cloudMode && cloudSourceView !== state.view) {
+    cloudSourceView = state.view;
+    const sources = state.payload.sources || [];
+    if (state.view === "all" && !sources.some(source => !source.archived && state.activeSources.has(source.id))) {
+      sources.filter(source => !source.archived).forEach(source => state.activeSources.add(source.id));
+    }
+    renderSources(sources);
+  }
+  const inWindow = state.articles.filter(article =>
+    (!cloudMode || !article.ai_grouped_into || (state.view === "all" && state.search.trim())) && articleWithinTimeWindow(article));
+  const pool = state.view === "all" ? latestPool(inWindow) : [];
+  if (elements.cloudHistoryScope) elements.cloudHistoryScope.hidden = state.view !== "history";
   renderFacetFilters(pool);
-  const visible = filteredArticles();
+  const visible = filteredArticles(pool);
   elements.grid.classList.toggle("is-list", state.layout === "list");
   elements.grid.classList.toggle("is-library", state.view === "saved");
   elements.grid.classList.remove("loading-grid");
@@ -801,10 +844,24 @@ function render() {
   if (state.keyboardArticleId && !state.visibleArticleIds.includes(state.keyboardArticleId)) {
     state.keyboardArticleId = null;
   }
-  const storyMarkup = state.view === "saved"
-    ? libraryStoryMarkup(visible)
-    : latestStoryMarkup(visible);
-  elements.grid.innerHTML = `${storyMarkup}${historyControlsMarkup()}`;
+  const newCount = usesHistoryView() ? 0 : visible.filter(articleIsNew).length;
+  if (state.view === "all") {
+    const context = JSON.stringify([state.timeWindow, state.lane, state.search, [...state.activeSources], [...state.mutedSources], [...state.software], [...state.topics]]);
+    const end = context === latestContext ? Math.max(LATEST_BATCH, latestMounted) : LATEST_BATCH;
+    latestContext = context;
+    latestRows = visible;
+    latestMounted = 0;
+    latestNewCount = newCount;
+    elements.grid.replaceChildren();
+    elements.moreLatest.hidden = true;
+    appendLatest(end);
+  } else {
+    latestContext = "";
+    latestRows = [];
+    elements.moreLatest.hidden = true;
+    const storyMarkup = state.view === "saved" ? libraryStoryMarkup(visible) : latestStoryMarkup(visible, 0);
+    elements.grid.innerHTML = `${storyMarkup}${historyControlsMarkup()}`;
+  }
   const initialHistoryLoad = usesHistoryView() && state.historyLoading && !visible.length;
   elements.empty.hidden = visible.length > 0 || initialHistoryLoad;
   elements.grid.hidden = visible.length === 0 && !initialHistoryLoad;
@@ -816,16 +873,15 @@ function render() {
   elements.empty.querySelector("p").textContent = emptyCopy[1];
   const resultCount = usesHistoryView() ? state.historyTotal : visible.length;
   elements.visibleCount.textContent = `${resultCount} ${resultCount === 1 ? "story" : "stories"}`;
-  const newCount = usesHistoryView() ? 0 : visible.filter(articleIsNew).length;
   elements.newSince.textContent = state.sessionCutoff && newCount ? `${newCount} new` : "";
   elements.newSince.hidden = !(state.sessionCutoff && newCount);
-  const latestCount = state.articles.filter(articleWithinTimeWindow).length;
+  const latestCount = inWindow.length;
   elements.allCount.textContent = latestCount;
   elements.savedCount.textContent = state.saved.size;
   elements.historyCount.textContent = state.payload.history_count ?? state.historyTotal ?? "—";
   elements.sortLabel.textContent = {
     saved: "Learning library",
-    history: "Full history",
+    history: cloudMode ? "Snapshot history" : "Full history",
     all: `${TIME_WINDOW_LABELS[state.timeWindow]} · newest first`,
   }[state.view] || "Newest first";
 
@@ -838,8 +894,8 @@ function render() {
     const lane = button.dataset.lane;
     const active = lane === state.lane;
     const count = lane === "All"
-      ? state.articles.filter(articleWithinTimeWindow).length
-      : state.articles.filter((article) => articleWithinTimeWindow(article) && (article.lane || "Tech & Development") === lane).length;
+      ? latestCount
+      : inWindow.filter((article) => (article.lane || "Tech & Development") === lane).length;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
     button.querySelector("strong").textContent = count;
@@ -853,12 +909,14 @@ function render() {
   renderUserStateControls();
 }
 
-function sourceCount(sourceId) {
-  return state.articles.filter((article) => articleWithinTimeWindow(article) && article.sources.some((source) => source.id === sourceId)).length;
-}
-
 function renderSources(sources) {
+  const counts = new Map();
+  for (const article of state.articles) {
+    if ((cloudMode && article.ai_grouped_into) || !articleWithinTimeWindow(article)) continue;
+    for (const id of new Set(article.sources.map(source => source.id))) counts.set(id, (counts.get(id) || 0) + 1);
+  }
   elements.sourceFilters.innerHTML = sources
+    .filter(source => !cloudMode || !source.archived || usesHistoryView())
     .map((source) => {
       const muted = state.mutedSources.has(source.id);
       const stateUnavailable = muted && !userStateMutationAllowed();
@@ -869,7 +927,7 @@ function renderSources(sources) {
           <span class="source-dot"></span>
           <span>${escapeHtml(source.name)}</span>
           ${muted ? '<em aria-hidden="true">muted</em>' : ""}
-          <strong>${sourceCount(source.id)}</strong>
+          <strong>${cloudMode && source.archived ? source.count : counts.get(source.id) || 0}</strong>
         </button>`;
     })
     .join("");
@@ -878,24 +936,27 @@ function renderSources(sources) {
 function updateDashboard(payload, { background = false } = {}) {
   const previousIds = new Set(state.knownArticleIds);
   state.payload = payload;
-  state.articles = payload.articles || [];
+  state.articles = [...(payload.articles || [])].sort(chronologicalSort);
+  recoverSnapshotWindow();
+  if (cloudMode) syncCloudBookmarks();
   if (!state.firstFeedLoaded) {
-    (payload.sources || []).forEach((source) => state.activeSources.add(source.id));
+    (state.payload.sources || []).forEach((source) => state.activeSources.add(source.id));
   } else {
-    (payload.sources || []).forEach((source) => {
+    (state.payload.sources || []).forEach((source) => {
       if (!state.knownSourceIds.has(source.id)) state.activeSources.add(source.id);
     });
   }
-  state.knownSourceIds = new Set((payload.sources || []).map((source) => source.id));
+  state.knownSourceIds = new Set((state.payload.sources || []).map((source) => source.id));
   state.knownArticleIds = new Set(state.articles.map((article) => article.id));
   elements.lastUpdated.textContent = payload.generated_at
     ? `Updated ${relativeTime(payload.generated_at)}${payload.cached ? " · local cache" : ""}${payload.refreshing ? " · refreshing" : ""}${payload.thumbnails_refreshing ? " · loading images" : ""}`
     : "Update time unavailable";
-  renderSources(payload.sources || []);
+  renderSources(state.payload.sources || []);
   showWarnings(payload);
   render();
+  if (cloudMode && background && usesHistoryView()) void loadHistory();
   if (background && previousIds.size) {
-    const arrived = state.articles.filter((article) => !previousIds.has(article.id)).length;
+    const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
       elements.notice.textContent = `${arrived} new ${arrived === 1 ? "story has" : "stories have"} arrived. The board is up to date.`;
       elements.notice.hidden = false;
@@ -947,20 +1008,24 @@ function syncAfterThumbnailRefresh(payload) {
 
 function showWarnings(payload) {
   const warnings = payload.warnings || [];
-  if (!warnings.length && !payload.stale) {
+  const olderSnapshot = cloudMode && Date.now() - Date.parse(payload.generated_at) > 90 * 60 * 1000;
+  const widerWindow = cloudMode && !snapshotWindowChosen && state.timeWindow !== snapshotWindowPreference;
+  if (!warnings.length && !payload.stale && !olderSnapshot && !widerWindow) {
     elements.notice.hidden = true;
     return;
   }
   const names = [...new Set(warnings
     .map((item) => String(item).split(":", 1)[0].trim())
     .filter(Boolean))];
-  const summary = payload.stale
-    ? "Live refresh unavailable · showing cached stories"
-    : `${names.length || "Some"} sources unavailable · showing cached stories`;
+  const messages = [];
+  if (widerWindow) messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
+  if (olderSnapshot) messages.push("This snapshot is older than 90 minutes. Checking does not run the RSS collector.");
+  if (payload.stale) messages.push("Live refresh unavailable · showing cached stories");
+  else if (warnings.length) messages.push(`${names.length || "Some"} sources unavailable · showing cached stories`);
   const detail = names.length
     ? `<details><summary>Show unavailable sources</summary><span>${names.map(escapeHtml).join(", ")}</span></details>`
     : "";
-  elements.notice.innerHTML = `<strong>${escapeHtml(summary)}</strong>${detail}`;
+  elements.notice.innerHTML = messages.map(message => `<strong>${escapeHtml(message)}</strong>`).join(" ") + detail;
   elements.notice.hidden = false;
 }
 
@@ -1005,6 +1070,12 @@ async function loadFeed(
     syncAfterBackgroundRefresh(payload);
     syncAfterThumbnailRefresh(payload);
   } catch (error) {
+    if (cloudSessionEnded) return;
+    if (cloudMode && state.payload) {
+      elements.notice.textContent = "Could not load a newer snapshot. Showing what was already loaded in this tab.";
+      elements.notice.hidden = false;
+      return;
+    }
     if (background && state.payload) {
       console.warn("Background feed check failed; keeping the current board.", error);
       return;
@@ -1043,6 +1114,16 @@ async function requestJson(url, options = {}) {
 }
 
 function renderManagedSources() {
+  if (cloudMode) {
+    elements.configuredSourceCount.textContent = `${state.managedSources.length} in the snapshot`;
+    elements.managedSourceList.innerHTML = state.managedSources.map(source => `
+      <article class="managed-source"><div class="managed-source-copy">
+        <strong>${escapeHtml(source.name)}</strong> <a href="${escapeHtml(safeUrl(source.site))}" target="_blank" rel="noopener noreferrer">Publisher</a>
+        <p>${source.ok && !source.used_stale_cache ? "Available in snapshot" : "Unavailable at collection"} · ${escapeHtml(source.count || 0)} stories
+        ${source.last_success_at ? ` · Last success ${escapeHtml(relativeTime(source.last_success_at))}` : ""}</p>
+      </div></article>`).join("");
+    return;
+  }
   elements.configuredSourceCount.textContent = `${state.managedSources.length} configured`;
   elements.managedSourceList.innerHTML = state.managedSources.map((source) => `
     <article class="managed-source${source.enabled ? "" : " is-disabled"}" style="--source-accent:${escapeHtml(source.accent)}">
@@ -1085,7 +1166,7 @@ async function openSourceManager() {
   document.body.classList.add("source-manager-open");
   setSourceFormStatus("");
   await loadManagedSources();
-  elements.sourceFeedUrl.focus();
+  (cloudMode ? elements.sourceManagerClose : elements.sourceFeedUrl).focus();
 }
 
 function closeSourceManager() {
@@ -1098,6 +1179,7 @@ function closeSourceManager() {
 function setSidebarOpen(open, { focus = false } = {}) {
   state.sidebarOpen = Boolean(open);
   elements.appShell.classList.toggle("sidebar-closed", !state.sidebarOpen);
+  document.querySelector("#desktop-sidebar").inert = !state.sidebarOpen;
   localStorage.setItem(storageKeys.sidebar, state.sidebarOpen ? "1" : "0");
   elements.sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen));
   const label = state.sidebarOpen ? "Hide navigation panel" : "Show navigation panel";
@@ -1113,15 +1195,13 @@ function sidebarInteractionIsInternal(target) {
     && (Boolean(target.closest(".sidebar")) || Boolean(target.closest("#sidebar-toggle")));
 }
 
-document.addEventListener("pointerdown", (event) => {
+function autoDismissSidebar(event) {
   if (!state.sidebarOpen) return;
   if (!sidebarInteractionIsInternal(event.target)) setSidebarOpen(false);
-});
+}
 
-document.addEventListener("focusin", (event) => {
-  if (!state.sidebarOpen) return;
-  if (!sidebarInteractionIsInternal(event.target)) setSidebarOpen(false);
-});
+document.addEventListener("pointerdown", autoDismissSidebar);
+document.addEventListener("focusin", autoDismissSidebar);
 
 async function testConfiguredSource(sourceId, button) {
   const status = elements.managedSourceList.querySelector(`[data-source-test-status="${CSS.escape(sourceId)}"]`);
@@ -1187,11 +1267,16 @@ function moveKeyboardSelection(direction) {
   const next = current < 0
     ? (direction > 0 ? 0 : state.visibleArticleIds.length - 1)
     : Math.max(0, Math.min(state.visibleArticleIds.length - 1, current + direction));
-  state.keyboardArticleId = state.visibleArticleIds[next];
-  document.querySelectorAll(".story-card.is-keyboard-active").forEach((card) => card.classList.remove("is-keyboard-active"));
-  const card = elements.grid.querySelector(`[data-id="${CSS.escape(state.keyboardArticleId)}"]`);
+  if (state.view === "all" && next >= latestMounted) appendLatest(Math.max(next + 1, latestMounted + LATEST_BATCH));
+  setKeyboardSelection(state.visibleArticleIds[next])?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function setKeyboardSelection(id) {
+  state.keyboardArticleId = id;
+  elements.grid.querySelector(".story-card.is-keyboard-active")?.classList.remove("is-keyboard-active");
+  const card = elements.grid.querySelector(`[data-id="${CSS.escape(id)}"]`);
   card?.classList.add("is-keyboard-active");
-  card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  return card;
 }
 
 function keyboardTargetIsEditable(target) {
@@ -1231,6 +1316,10 @@ document.addEventListener("click", (event) => {
       ? timeWindowButton.dataset.timeWindow
       : "month";
     localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+    if (cloudMode) {
+      snapshotWindowChosen = true;
+      if (state.payload) showWarnings(state.payload);
+    }
     renderSources(state.payload?.sources || []);
     if (usesHistoryView()) loadHistory();
     else render();
@@ -1278,6 +1367,7 @@ document.addEventListener("click", (event) => {
   if (saveButton) {
     if (!userStateMutationAllowed()) return;
     const id = saveButton.dataset.saveId;
+    if (cloudMode) { void toggleCloudBookmark(id); return; }
     const wasSaved = state.saved.has(id);
     wasSaved ? state.saved.delete(id) : state.saved.add(id);
     queueUserStateSave();
@@ -1307,24 +1397,12 @@ document.addEventListener("click", (event) => {
     return;
   }
 
-  const softwareButton = event.target.closest(".software-button");
-  if (softwareButton) {
-    const software = softwareButton.dataset.software;
-    chooseSingleFilter(state.software, software);
-    persistFilterSet(storageKeys.software, state.software);
-    if (!productionTopicsActive() && state.topics.size) {
-      state.topics.clear();
-      persistFilterSet(storageKeys.topics, state.topics);
-    }
-    render();
-    return;
-  }
-
-  const topicButton = event.target.closest(".topic-button");
-  if (topicButton) {
-    const topic = topicButton.dataset.topic;
-    chooseSingleFilter(state.topics, topic);
-    persistFilterSet(storageKeys.topics, state.topics);
+  const facet = event.target.closest(".facet-button");
+  if (facet) {
+    const kind = facet.hasAttribute("data-software") ? "software" : "topic";
+    const key = kind === "software" ? "software" : "topics";
+    chooseSingleFilter(state[key], facet.dataset[kind]);
+    persistFilterSet(storageKeys[key], state[key]);
     render();
     return;
   }
@@ -1356,7 +1434,13 @@ elements.search.addEventListener("input", () => {
   }
 });
 
-elements.refresh.addEventListener("click", () => loadFeed(true));
+elements.refresh.addEventListener("click", async () => {
+  await loadFeed(true);
+  if (cloudMode && !cloudSessionEnded && !stateSaveDirty && !stateSaveInFlight && !cloudBookmarksPending.size) {
+    await loadUserState();
+    if (usesHistoryView()) await loadHistory();
+  }
+});
 
 elements.sidebarToggle.addEventListener("click", () => {
   setSidebarOpen(!state.sidebarOpen, { focus: true });
@@ -1469,6 +1553,12 @@ document.querySelector("#clear-filters").addEventListener("click", () => {
   state.view = "all";
   state.timeWindow = "month";
   localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+  if (cloudMode) {
+    snapshotWindowChosen = false;
+    snapshotWindowPreference = "month";
+    recoverSnapshotWindow();
+    if (state.payload) showWarnings(state.payload);
+  }
   state.search = "";
   elements.search.value = "";
   renderSources(state.payload.sources || []);
@@ -1510,6 +1600,7 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "s") {
     event.preventDefault();
     if (!userStateMutationAllowed()) return;
+    if (cloudMode) { void toggleCloudBookmark(state.keyboardArticleId); return; }
     const wasSaved = state.saved.has(state.keyboardArticleId);
     wasSaved ? state.saved.delete(state.keyboardArticleId) : state.saved.add(state.keyboardArticleId);
     queueUserStateSave();
@@ -1532,11 +1623,138 @@ if (localStorage.getItem(storageKeys.theme) === "night") {
 }
 
 setSidebarOpen(state.sidebarOpen);
+document.querySelector("#desktop-sidebar").hidden = false;
+elements.sidebarToggle.hidden = false;
+
+function syncCloudBookmarks() {
+  if (!cloudAdapter || cloudSessionEnded) return;
+  const { savedIds, count, sources } = cloudAdapter.summary();
+  state.saved = new Set(savedIds);
+  if (!state.payload) return;
+  for (const source of sources) {
+    if (!state.knownSourceIds.has(source.id)) state.activeSources.add(source.id);
+  }
+  state.knownSourceIds = new Set(sources.map(source => source.id));
+  state.payload = { ...state.payload, history_count: count, sources };
+}
+
+let cloudBookmarkNoticeTimer;
+function cloudBookmarkNotice(message) {
+  if (!elements.cloudBookmarkStatus || cloudSessionEnded) return;
+  window.clearTimeout(cloudBookmarkNoticeTimer);
+  elements.cloudBookmarkStatus.textContent = message;
+  cloudBookmarkNoticeTimer = window.setTimeout(() => {
+    elements.cloudBookmarkStatus.textContent = "";
+  }, 5000);
+}
+
+function toggleCloudBookmark(id) {
+  const article = state.articles.find(item => item.id === id) || state.historyArticles.find(item => item.id === id);
+  if (!article || !userStateMutationAllowed() || cloudSessionEnded) return;
+  const key = cloudBookmarkKey(article);
+  if (cloudBookmarksPending.has(key)) return;
+  const saved = !state.saved.has(id);
+  const write = (async () => {
+    try {
+      await (await cloudApi).writeBookmark(article, saved);
+      if (cloudSessionEnded) return false;
+      syncCloudBookmarks();
+      cloudBookmarkNotice(saved ? "Saved to your Learning Library." : "Removed from your Learning Library.");
+      return true;
+    } catch (error) {
+      cloudBookmarkFailureRevision++;
+      cloudBookmarkNotice(error.status === 409 ? "Saved-item limit reached. Remove a saved story and try again."
+        : "Could not confirm the change. Try the same action again or check the current snapshot.");
+      return false;
+    } finally {
+      cloudBookmarksPending.delete(key);
+      if (!cloudSessionEnded) {
+        renderSources(state.payload?.sources || []);
+        if (usesHistoryView()) void loadHistory();
+        else render();
+      }
+    }
+  })();
+  cloudBookmarksPending.set(key, write);
+  cloudBookmarkNotice(saved ? "Saving story…" : "Removing saved story…");
+  renderUserStateControls();
+}
+
+function showCloudSignIn() {
+  if (cloudSessionEnded) return;
+  cloudSessionEnded = true;
+  window.clearTimeout(cloudBookmarkNoticeTimer);
+  window.clearTimeout(stateSaveTimer);
+  window.clearTimeout(backgroundRefreshTimer);
+  window.clearTimeout(historySearchTimer);
+  state.historyRequestId++;
+  state.payload = null;
+  latestRows = [];
+  latestContext = "";
+  state.visibleArticleIds = [];
+  state.articles = [];
+  state.historyArticles = [];
+  state.managedSources = [];
+  state.knownArticleIds.clear();
+  state.saved.clear();
+  state.mutedSources.clear();
+  state.search = "";
+  state.userStateStatus = "error";
+  stateSaveSnapshot = null;
+  stateSaveDirty = false;
+  cloudBookmarksPending.clear();
+  elements.grid.replaceChildren();
+  elements.search.value = "";
+  const main = document.createElement("main");
+  main.className = "cloud-desktop-signed-out";
+  const heading = document.createElement("h1");
+  heading.textContent = "Sign in to CG Signal";
+  const link = document.createElement("a");
+  link.href = "/desktop";
+  link.textContent = "Sign in again";
+  main.append(heading, link);
+  document.body.replaceChildren(main);
+}
+
+if (cloudApi) {
+  document.addEventListener("click", async event => {
+    if ((!cloudBookmarksPending.size && !cloudNavigationPending) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin ||
+        link.getAttribute("href").startsWith("#") || link.pathname.startsWith("/cdn-cgi/")) return;
+    event.preventDefault();
+    if (cloudNavigationPending) return;
+    cloudNavigationPending = true;
+    const destination = link.href;
+    const failureRevision = cloudBookmarkFailureRevision;
+    try {
+      let allConfirmed = true;
+      // Other story controls stay usable while waiting. Drain any later
+      // writes too before leaving this document or aborting its session.
+      while (cloudBookmarksPending.size) {
+        const results = await Promise.all(cloudBookmarksPending.values());
+        if (results.some(result => !result)) allConfirmed = false;
+      }
+      if (!cloudSessionEnded) {
+        if (allConfirmed && failureRevision === cloudBookmarkFailureRevision) location.assign(destination);
+        else cloudBookmarkNotice("Stayed here because a bookmark change was not confirmed. Check your saved stories before leaving.");
+      }
+    } finally {
+      cloudNavigationPending = false;
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    void cloudApi.then(adapter => adapter.close());
+    showCloudSignIn();
+  });
+  window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+}
 
 async function initialize() {
   await Promise.all([loadUserState(), loadFeed()]);
+  if (cloudSessionEnded) return;
   render();
-  localStorage.setItem(storageKeys.lastVisit, state.sessionStartedAt);
+  if (!cloudMode) localStorage.setItem(storageKeys.lastVisit, state.sessionStartedAt);
   scheduleBackgroundChecks();
 }
 

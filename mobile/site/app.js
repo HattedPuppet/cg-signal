@@ -5,13 +5,17 @@ import {
   SOFTWARE_GROUP_COLORS,
   articleCategories,
   articleIsPublishable,
-  articleSourceIds,
-  articleWithinPublicationWindow,
-  matchesSearch as matchesSearchQuery,
+  availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs";
-import { FeedList } from "./feed-list.mjs";
+} from "./domain.mjs?v=20261201-v29";
+import { selectMobileView } from "./mobile-view.mjs?v=20261201-v29";
+import { FeedList } from "./feed-list.mjs?v=20261201-v29";
+
+const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
+const privateCatalogMode = privateCatalogMeta !== null;
+const privateSnapshotMode = privateCatalogMeta?.content === "snapshot";
+const DEFAULT_WINDOW = privateCatalogMode && !privateSnapshotMode ? "all" : "month";
 
 const storageKeys = {
   pinned: "cg-signal-mobile:pinned",
@@ -38,8 +42,8 @@ let initialPosition = readingPositions[readingSession.view] || null;
 const state = {
   payload: null,
   articles: [],
-  pinned: readIdSet(storageKeys.pinned),
-  disabledSources: disabledSourceSet(),
+  pinned: privateCatalogMode ? new Set() : readIdSet(storageKeys.pinned),
+  disabledSources: privateCatalogMode ? new Set() : disabledSourceSet(),
   lane: readingSession.lane,
   category: readingSession.category,
   source: readingSession.source,
@@ -48,12 +52,22 @@ const state = {
   pendingPayload: null,
   timeWindow: Object.prototype.hasOwnProperty.call(TIME_WINDOW_LABELS, localStorage.getItem(storageKeys.timeWindow))
     ? localStorage.getItem(storageKeys.timeWindow)
-    : "month",
+    : DEFAULT_WINDOW,
   density: localStorage.getItem(storageKeys.density) === "comfortable" ? "comfortable" : "compact",
   installPrompt: null,
   lastFetchAt: 0,
   feedCached: false,
+  savedUnavailable: false,
 };
+
+let snapshotWindowPreference = state.timeWindow;
+let snapshotWindowChosen = false;
+
+function recoverSnapshotWindow() {
+  if (privateSnapshotMode && !snapshotWindowChosen) {
+    state.timeWindow = availablePublicationWindow(state.payload?.articles || [], snapshotWindowPreference);
+  }
+}
 
 const elements = {
   storyList: document.querySelector("#story-list"),
@@ -87,6 +101,13 @@ let sourceManagerReturnFocus = null;
 let filterPointerStartY = null;
 let ignoreNextFilterClick = false;
 let feedLoadPromise = null;
+let privateSessionRevision = 0;
+let pinMutationRevision = 0;
+const pendingPins = new Set();
+const snapshotSaved = new Map();
+let snapshotSavesLoaded = false;
+const snapshotKey = article => JSON.stringify([article.source_id, article.url]);
+const privatePinDisabled = id => state.savedUnavailable || (privateSnapshotMode && !snapshotSavesLoaded) || pendingPins.has(id);
 // The feed's article anchor owns reload/back restoration, not a stale pixel
 // offset restored by the browser while cached and live snapshots are applied.
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -98,7 +119,12 @@ const feedList = new FeedList({
 
 function readReadingSession() {
   let saved = {};
-  try { saved = JSON.parse(sessionStorage.getItem(storageKeys.session)) || {}; } catch { /* optional session state */ }
+  if (privateCatalogMode) {
+    const query = new URLSearchParams(location.search);
+    saved = { view: query.get("saved") === "1" ? "pinned" : "latest", search: query.get("q") };
+  } else {
+    try { saved = JSON.parse(sessionStorage.getItem(storageKeys.session)) || {}; } catch { /* optional session state */ }
+  }
   const positions = {};
   for (const view of ["latest", "pinned"]) {
     const position = saved.positions?.[view];
@@ -120,6 +146,7 @@ function readReadingSession() {
 function saveReadingSession() {
   const position = feedList.capturePosition();
   if (position) readingPositions[state.view] = position;
+  if (privateCatalogMode) return;
   try {
     sessionStorage.setItem(storageKeys.session, JSON.stringify({
       view: state.view, lane: state.lane, category: state.category,
@@ -149,6 +176,7 @@ function disabledSourceSet() {
 function persistPinned() {
   const bounded = [...state.pinned].filter((id) => typeof id === "string").slice(-1500);
   state.pinned = new Set(bounded);
+  if (privateCatalogMode) return;
   try {
     localStorage.setItem(storageKeys.pinned, JSON.stringify(bounded));
   } catch (error) {
@@ -156,11 +184,27 @@ function persistPinned() {
   }
 }
 
+document.querySelector("#export-pins")?.addEventListener("click", () => {
+  const article_ids = [...state.pinned]
+    .filter(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(id))
+    .slice(-1500).sort();
+  const blob = new Blob([JSON.stringify({ kind: "cg-signal-legacy-saved", version: 1, article_ids })], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const download = document.createElement("a");
+  download.href = url;
+  download.download = "cg-signal-mobile-pins.json";
+  document.body.append(download);
+  download.click();
+  download.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+});
+
 function persistDisabledSources() {
   const disabled = [...state.disabledSources]
     .filter((id) => typeof id === "string")
     .slice(-500);
   state.disabledSources = new Set(disabled);
+  if (privateCatalogMode) return;
   try {
     if (disabled.length) localStorage.setItem(storageKeys.disabledSources, JSON.stringify(disabled));
     else localStorage.removeItem(storageKeys.disabledSources);
@@ -187,11 +231,11 @@ function safeUrl(value) {
   }
 }
 
+const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 function relativeTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Date unavailable";
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const ranges = [
     [31536000, "year"],
     [2592000, "month"],
@@ -201,13 +245,9 @@ function relativeTime(value) {
     [60, "minute"],
   ];
   for (const [size, unit] of ranges) {
-    if (Math.abs(seconds) >= size) return formatter.format(Math.round(seconds / size), unit);
+    if (Math.abs(seconds) >= size) return relativeFormatter.format(Math.round(seconds / size), unit);
   }
   return "just now";
-}
-
-function articleWithinTimeWindow(article) {
-  return articleWithinPublicationWindow(article, state.timeWindow);
 }
 
 function safeImageUrl(value) {
@@ -225,48 +265,11 @@ function primaryCategory(article) {
   return article.software_group || articleCategories(article)[0];
 }
 
-function matchesSearch(article) {
-  return matchesSearchQuery(article, state.search, {
-    isStatus: (item, value) => value === "new"
-      && Date.now() - new Date(item.published_at).getTime() < 24 * 60 * 60 * 1000,
-  });
-}
-
-function articleHasEnabledSource(article) {
-  const sourceIds = articleSourceIds(article);
-  return sourceIds.size === 0 || [...sourceIds].some((id) => !state.disabledSources.has(id));
-}
-
-function matchesBaseFilters(article) {
-  if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
-  if (!articleHasEnabledSource(article)) return false;
-  if (state.lane !== "All" && article.lane !== state.lane) return false;
-  if (state.source !== "All" && !articleSourceIds(article).has(state.source)) return false;
-  if (state.view === "pinned" && !state.pinned.has(article.id)) return false;
-  return matchesSearch(article);
-}
-
-function matchesCategory(article) {
-  return state.category === "All" || articleCategories(article).includes(state.category);
-}
-
 function chronologicalArticles(articles) {
   return [...articles].sort((left, right) => (
     new Date(right.published_at).getTime() - new Date(left.published_at).getTime()
     || String(left.id || "").localeCompare(String(right.id || ""))
   ));
-}
-
-function visibleArticles() {
-  return chronologicalArticles(state.articles.filter((article) => matchesBaseFilters(article) && matchesCategory(article)));
-}
-
-function categoryCounts() {
-  const counts = new Map();
-  state.articles.filter(matchesBaseFilters).forEach((article) => {
-    articleCategories(article).forEach((category) => counts.set(category, (counts.get(category) || 0) + 1));
-  });
-  return counts;
 }
 
 function syncControlValues() {
@@ -275,39 +278,21 @@ function syncControlValues() {
   });
 }
 
-function renderCategories() {
-  const counts = categoryCounts();
+function renderCategories(counts, allCount) {
   const categories = SOFTWARE_GROUP_ORDER.filter((category) => counts.has(category) || category === state.category);
-  const allCount = state.articles.filter(matchesBaseFilters).length;
   const markup = ["All", ...categories].map((category) => {
     const active = category === state.category;
     const label = category === "All" ? "All categories" : category;
     const count = category === "All" ? allCount : (counts.get(category) || 0);
     const color = category === "All" ? "#d7ff57" : (SOFTWARE_GROUP_COLORS[category] || "#7fa9ff");
-    return `<button class="category-button${active ? " is-active" : ""}" type="button" data-category="${escapeHtml(category)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(color)}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`;
+    return `<button class="category-button" type="button" data-category="${escapeHtml(category)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(color)}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`;
   }).join("");
   elements.categoryLists.forEach((list) => { list.innerHTML = markup; });
 }
 
-function sourceContext() {
-  const articles = state.articles.filter((article) => {
-    if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
-    if (!articleHasEnabledSource(article)) return false;
-    if (state.lane !== "All" && article.lane !== state.lane) return false;
-    if (!matchesSearch(article)) return false;
-    return state.category === "All" || articleCategories(article).includes(state.category);
-  });
-  const counts = new Map();
-  articles.forEach((article) => {
-    articleSourceIds(article).forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
-  });
-  return { articles, counts };
-}
-
-function renderSourceButtons() {
-  const { articles, counts } = sourceContext();
+function renderSourceButtons(counts, allCount) {
   const sources = [
-    { id: "All", name: "All sources", accent: "#d7ff57", count: articles.length },
+    { id: "All", name: "All sources", accent: "#d7ff57", count: allCount },
     ...(state.payload?.sources || [])
       .filter((source) => !state.disabledSources.has(source.id))
       .map((source) => ({ ...source, count: counts.get(source.id) || 0 })),
@@ -348,6 +333,9 @@ function storyMarkup(article) {
     .filter((reason) => reason !== category)
     .slice(0, 2);
   const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
+  const relatedLinks = privateSnapshotMode ? (article.related || []).filter(item => safeUrl(item.url) !== "#") : [];
+  const related = relatedLinks.length ? `<details class="story-related"><summary>Related coverage (${relatedLinks.length})</summary><ul>${relatedLinks.map(item =>
+    `<li><a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a> <span>· ${escapeHtml(item.source)}</span></li>`).join("")}</ul></details>` : "";
   return `
     <article class="story-card" style="--story-accent:${escapeHtml(article.accent || SOFTWARE_GROUP_COLORS[category] || "#7fa9ff")}">
       <div class="story-image${image ? "" : " no-image"}">
@@ -361,9 +349,10 @@ function storyMarkup(article) {
           <time datetime="${escapeHtml(article.published_at)}">${escapeHtml(relativeTime(article.published_at))}</time>
         </div>
         <h3><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a></h3>
-        <p>${escapeHtml(trimSummary(article.summary))}</p>
+        ${article.summary ? `<p>${escapeHtml(trimSummary(article.summary))}</p>` : ""}
         ${reasons.length ? `<div class="reason-list">${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}</div>` : ""}
-        <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}">${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
+        ${related}
+        <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}"${privateCatalogMode && (privatePinDisabled(article.id) || (!pinned && article.cloud_bookmarkable === false)) ? " disabled" : ""}>${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
       </div>
     </article>`;
 }
@@ -372,6 +361,7 @@ function updateStoryCard(card, article) {
   const pinned = state.pinned.has(article.id);
   const button = card.querySelector("[data-pin-id]");
   button.classList.toggle("is-pinned", pinned);
+  if (privateCatalogMode) button.disabled = privatePinDisabled(article.id);
   button.setAttribute("aria-pressed", String(pinned));
   button.setAttribute("aria-label", `${pinned ? "Unpin" : "Pin"} ${article.title}`);
   button.textContent = pinned ? "★" : "☆";
@@ -379,20 +369,20 @@ function updateStoryCard(card, article) {
 }
 
 function renderNewStoriesBanner() {
-  const knownIds = new Set(state.articles.map((article) => article.id));
-  const count = (state.pendingPayload?.articles || []).filter((article) => (
-    articleIsPublishable(article) && !knownIds.has(article.id)
-    && matchesBaseFilters(article) && matchesCategory(article)
-  )).length;
+  let count = 0;
+  if (state.pendingPayload && state.view === "latest") {
+    const knownIds = new Set(state.articles.map(article => article.id));
+    const pending = state.pendingPayload.articles.filter(article => !knownIds.has(article.id) && articleIsPublishable(article));
+    count = selectMobileView(pending, state, { privateSnapshot: privateSnapshotMode }).visible.length;
+  }
   elements.newStories.hidden = state.view !== "latest" || count === 0;
   elements.newStories.textContent = `${count} new ${count === 1 ? "story" : "stories"} · Show latest`;
 }
 
-function updateLaneCounts() {
-  const enabledArticles = state.articles.filter((article) => articleHasEnabledSource(article) && (state.view === "pinned" ? state.pinned.has(article.id) : articleWithinTimeWindow(article)));
+function updateLaneCounts(counts, total) {
   document.querySelectorAll("[data-lane]").forEach((button) => {
     const lane = button.dataset.lane;
-    const count = lane === "All" ? enabledArticles.length : enabledArticles.filter((article) => article.lane === lane).length;
+    const count = lane === "All" ? total : counts.get(lane) || 0;
     const active = lane === state.lane;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
@@ -422,15 +412,15 @@ function render(options = {}) {
   const focusAttribute = ["data-pin-id", "data-category", "data-source-option", "data-toggle-source"]
     .find((attribute) => focused?.hasAttribute(attribute));
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
-  const articles = visibleArticles();
-  const pinned = state.articles.filter((article) => articleHasEnabledSource(article) && state.pinned.has(article.id)).length;
+  const view = selectMobileView(state.articles, state, { privateSnapshot: privateSnapshotMode });
+  const articles = view.visible;
   syncControlValues();
-  renderCategories();
-  renderSourceButtons();
+  renderCategories(view.categories, view.categoryTotal);
+  renderSourceButtons(view.sources, view.sourceTotal);
   renderSourceManager();
   renderFilterDrawerSummary();
-  updateLaneCounts();
-  elements.pinnedTotal.textContent = pinned;
+  updateLaneCounts(view.lanes, view.laneTotal);
+  elements.pinnedTotal.textContent = view.pinnedCount;
   elements.feedKicker.textContent = state.view === "pinned" ? "Pinned signal" : "Latest signal";
   elements.feedTitle.textContent = state.view === "pinned" ? "Keep these close" : "What is worth a look";
   elements.storyList.classList.toggle("is-compact", state.density === "compact");
@@ -477,23 +467,29 @@ function updateConnection(online, cached = false, checking = false) {
   elements.connectionDot.classList.toggle("is-offline", !online || cached);
   const payload = state.pendingPayload || state.payload;
   if (!payload) return;
+  if (privateCatalogMode && !payload.articles.length) {
+    elements.updateStatus.textContent = "Catalog ready · no articles yet";
+    return;
+  }
   const generated = payload.generated_at ? relativeTime(payload.generated_at) : "at an unknown time";
   const newest = payload.articles.filter((article) => articleIsPublishable(article)).reduce((latest, article) => Math.max(latest, new Date(article.published_at).getTime()), 0);
   const newestLabel = newest ? ` · newest story ${relativeTime(newest)}` : "";
   const retained = Number(payload.carried_forward_count || 0);
   const retainedLabel = retained ? ` · ${retained} retained` : "";
-  const prefix = checking ? "Stored copy · checking for updates" : cached ? "Offline copy" : "Feed published";
+  const prefix = privateCatalogMode ? (online ? "Catalog updated" : "Last catalog update")
+    : checking ? "Stored copy · checking for updates" : cached ? "Offline copy" : "Feed published";
   elements.updateStatus.textContent = `${prefix} ${generated}${newestLabel}${retainedLabel}`;
 }
 
 function feedPayloadIsCompatible(payload) {
   return payload?.feed_schema_version === FEED_SCHEMA_VERSION
     && Array.isArray(payload.articles)
-    && payload.articles.length
+    && (privateCatalogMode || payload.articles.length)
     && feedPayloadIsStructurallyCompatible(payload);
 }
 
 function readCachedFeed() {
+  if (privateCatalogMode) return null;
   try {
     const raw = localStorage.getItem(storageKeys.feed);
     if (!raw) return null;
@@ -512,9 +508,21 @@ function applyFeed(payload, { store = false, position } = {}) {
   const previousPayload = state.payload;
   const previousArticles = state.articles;
   const previousSource = state.source;
+  const previousPins = state.pinned;
+  const previousWindow = state.timeWindow;
   try {
     state.payload = payload;
+    recoverSnapshotWindow();
     state.articles = payload.articles.filter((article) => articleIsPublishable(article));
+    if (privateSnapshotMode) {
+      const current = new Set(state.articles.map(snapshotKey));
+      for (const [key, article] of snapshotSaved) {
+        if (!current.has(key) && articleIsPublishable(article)) state.articles.push({ ...article, catalog_saved_only: true });
+      }
+      state.pinned = new Set(state.articles.filter(article => snapshotSaved.has(snapshotKey(article))).map(article => article.id));
+    }
+    // Saved-only stories need not be older than the in-snapshot pins.
+    state.articles = chronologicalArticles(state.articles);
     persistPinned();
     persistDisabledSources();
     if (state.disabledSources.has(state.source)
@@ -524,6 +532,8 @@ function applyFeed(payload, { store = false, position } = {}) {
     state.payload = previousPayload;
     state.articles = previousArticles;
     state.source = previousSource;
+    state.pinned = previousPins;
+    state.timeWindow = previousWindow;
     try { if (previousPayload) render(); } catch { /* preserve the original failure */ }
     if (store) {
       try { localStorage.removeItem(storageKeys.feed); } catch { /* ignore storage errors */ }
@@ -534,6 +544,7 @@ function applyFeed(payload, { store = false, position } = {}) {
 }
 
 function storeFeed(payload) {
+  if (privateCatalogMode) return;
   try {
     localStorage.setItem(storageKeys.feed, JSON.stringify(payload));
   } catch (error) {
@@ -544,8 +555,8 @@ function storeFeed(payload) {
 function receiveFeed(payload) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
-  const knownIds = new Set(state.articles.map((article) => article.id));
-  const hasNewStories = payload.articles.some((article) => articleIsPublishable(article) && !knownIds.has(article.id));
+  const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
+  const hasNewStories = payload.articles.some((article) => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);
@@ -561,11 +572,16 @@ function renderFeedNotice({ offline = false } = {}) {
   if (!payload) return;
   const delayed = Date.now() - new Date(payload.generated_at).getTime() > FEED_STALE_AFTER_MS;
   const messages = [];
-  if (offline) messages.push("Live refresh unavailable · showing cached stories");
-  if (delayed) messages.push("Feed refresh is delayed. The scheduled publisher has not produced a recent feed; checking again cannot force a publisher update.");
+  if (privateSnapshotMode && !snapshotWindowChosen && state.timeWindow !== snapshotWindowPreference) {
+    messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
+  }
+  if (offline) messages.push(privateCatalogMode ? "Live refresh unavailable · showing articles already loaded in this tab" : "Live refresh unavailable · showing cached stories");
+  if (delayed && !privateCatalogMode) messages.push("Feed refresh is delayed. The scheduled publisher has not produced a recent feed; checking again cannot force a publisher update.");
+  if (delayed && privateSnapshotMode) messages.push("This snapshot is older than 90 minutes. A refresh will only show a newer snapshot if one has been published.");
   const names = payload.unavailable_sources || [];
   if (names.length) messages.push(`${names.length} ${names.length === 1 ? "source" : "sources"} unavailable · showing cached stories`);
   if (payload.thumbnails_incomplete) messages.push("Some previews are unavailable; current articles are still shown.");
+  if (state.savedUnavailable) messages.push("Saved articles are temporarily unavailable. You can still read the snapshot.");
   const detail = names.length
     ? `<details><summary>Show unavailable sources</summary><span>${names.map(escapeHtml).join(", ")}</span></details>`
     : "";
@@ -601,20 +617,59 @@ async function fetchFeed() {
       console.warn("CG Signal evicted an unreadable offline feed copy.", error);
     }
   }
+  const sessionRevision = privateSessionRevision;
+  const bookmarkRevision = pinMutationRevision;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 20 * 1000);
+  const savedRequest = privateSnapshotMode ? fetch("./api/v1/saved/feed", {
+    cache: "no-store", redirect: "manual", signal: controller.signal,
+  }).then(response => {
+    // Access can reject the saved request even if the feed itself fails or
+    // stalls. Clear tab state immediately, independently of the feed result.
+    if (sessionRevision === privateSessionRevision && privateAccessDenied(response)) {
+      clearPrivateView({ signIn: true });
+      controller.abort();
+    }
+    return response;
+  }, () => null) : null;
   try {
-    const response = await fetch("./feed.json", { cache: "no-store", signal: controller.signal });
+    const response = privateCatalogMode
+      ? await fetch("./feed.json", { cache: "no-store", redirect: "manual", signal: controller.signal })
+      : await fetch("./feed.json", { cache: "no-store", signal: controller.signal });
+    if (sessionRevision !== privateSessionRevision) return;
+    if (privateAccessDenied(response)) { clearPrivateView({ signIn: true }); return; }
     if (!response.ok) throw new Error(`Feed request failed (${response.status})`);
     const payload = await response.json();
+    if (sessionRevision !== privateSessionRevision) return;
     if (!feedPayloadIsCompatible(payload)) throw new Error("The hosted feed uses incompatible article labels.");
+    if (privateSnapshotMode && response.headers.get("X-CG-Signal-Snapshot") !== "1") throw new Error("Snapshot unavailable.");
+    if (privateCatalogMode && !privateSnapshotMode && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
+      state.pinned = new Set(payload.articles.filter(article => article.saved === true).map(article => article.id));
+    }
     const position = initialPosition || feedList.capturePosition();
     receiveFeed(payload);
     const offline = !navigator.onLine || response.headers.get("X-CG-Signal-Offline") === "1";
     updateConnection(!offline, offline);
     renderFeedNotice({ offline });
     feedList.restorePosition(position);
+    if (!privateSnapshotMode) return;
+
+    // The snapshot already passed reader authorization. Do not hold its cards
+    // while the independent D1 request loads bookmarks or times out.
+    const savedResponse = await savedRequest;
+    if (sessionRevision !== privateSessionRevision) return;
+    const savedFeed = savedResponse?.ok ? await savedResponse.json().catch(() => null) : null;
+    if (sessionRevision !== privateSessionRevision) return;
+    snapshotSavesLoaded = true;
+    state.savedUnavailable = !feedPayloadIsCompatible(savedFeed);
+    if (!state.savedUnavailable && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
+      snapshotSaved.clear();
+      for (const article of savedFeed.articles) snapshotSaved.set(snapshotKey(article), article);
+    }
+    if (state.payload) applyFeed(state.payload, { position: feedList.capturePosition() });
+    renderFeedNotice({ offline });
   } catch (error) {
+    if (sessionRevision !== privateSessionRevision) return;
     const fallback = state.payload || cached;
     if (fallback?.articles?.length) {
       const position = feedList.capturePosition();
@@ -631,8 +686,118 @@ async function fetchFeed() {
       elements.notice.textContent = error.message;
       elements.notice.hidden = false;
     }
+    // The fallback is already painted. Keep the companion request alive up
+    // to the same deadline so a later explicit denial can still clear it.
+    if (savedRequest) await savedRequest;
   } finally {
     window.clearTimeout(timeout);
+    controller.abort();
+  }
+}
+
+function privateAccessDenied(response) {
+  return privateCatalogMode && (response.status === 401 || response.status === 403 || response.type === "opaqueredirect");
+}
+
+const bookmarkToast = document.querySelector("#bookmark-toast");
+let bookmarkToastTimer;
+function showBookmarkToast(message) {
+  if (!bookmarkToast) return;
+  window.clearTimeout(bookmarkToastTimer);
+  bookmarkToast.textContent = message;
+  if (message) bookmarkToastTimer = window.setTimeout(() => { bookmarkToast.textContent = ""; }, 5000);
+}
+
+function clearPrivateView({ signIn = false } = {}) {
+  privateSessionRevision++;
+  showBookmarkToast("");
+  state.payload = null;
+  state.pendingPayload = null;
+  state.articles = [];
+  state.pinned.clear();
+  snapshotSaved.clear();
+  snapshotSavesLoaded = false;
+  state.savedUnavailable = false;
+  delete readingPositions.latest;
+  delete readingPositions.pinned;
+  initialPosition = null;
+  state.disabledSources.clear();
+  state.source = "All";
+  state.search = "";
+  state.category = "All";
+  state.lane = "All";
+  pendingPins.clear();
+  feedList.render([], { context: "private-session-ended", position: null });
+  elements.storyList.hidden = true;
+  elements.storyList.setAttribute("aria-busy", "false");
+  elements.moreStories.hidden = true;
+  elements.newStories.hidden = true;
+  elements.newStories.textContent = "";
+  elements.pinnedTotal.textContent = "0";
+  renderFilterDrawerSummary();
+  updateLaneCounts(new Map(), 0);
+  setFilterDrawerExpanded(false);
+  elements.clearSearchButtons.forEach(button => { button.hidden = true; });
+  if (signIn) {
+    state.view = "latest";
+    elements.feedKicker.textContent = "Private catalog";
+    elements.feedTitle.textContent = "Sign-in required";
+    document.querySelectorAll("[data-view]").forEach(button => {
+      button.classList.remove("is-active");
+      button.removeAttribute("aria-current");
+    });
+  }
+  elements.updateStatus.textContent = signIn ? "Sign-in required" : "Checking sign-in…";
+  elements.sourceButtonList.replaceChildren();
+  elements.sourceManagerList.replaceChildren();
+  elements.sourceEnabledTotal.textContent = "—";
+  elements.categoryLists.forEach(list => list.replaceChildren());
+  closeSourceManager();
+  syncControlValues();
+  elements.empty.hidden = true;
+  elements.notice.replaceChildren();
+  if (signIn) {
+    const link = document.createElement("a");
+    link.href = "./";
+    link.textContent = "Sign in again to open your private catalog";
+    elements.notice.append(link);
+  }
+  elements.notice.hidden = !signIn;
+}
+
+async function updatePrivatePin(id, button) {
+  const article = state.articles.find(candidate => candidate.id === id);
+  if (!article || privatePinDisabled(id)) return;
+  const revision = privateSessionRevision;
+  const saved = !state.pinned.has(id);
+  pinMutationRevision++;
+  pendingPins.add(id);
+  button.disabled = true;
+  try {
+    const response = await fetch("./api/v1/saved", {
+      method: "PUT", cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(10000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: article.source_id, url: article.url, saved }),
+    });
+    if (revision !== privateSessionRevision) return;
+    if (privateAccessDenied(response)) { clearPrivateView({ signIn: true }); return; }
+    if (!response.ok) throw new Error("bookmark failed");
+    if (privateSnapshotMode) {
+      const key = snapshotKey(article);
+      saved ? snapshotSaved.set(key, article) : snapshotSaved.delete(key);
+    }
+    saved ? state.pinned.add(id) : state.pinned.delete(id);
+    showBookmarkToast(saved ? "Saved to Pins." : "Removed from Pins.");
+  } catch {
+    if (revision !== privateSessionRevision) return;
+    showBookmarkToast("Could not update the saved article. Try again.");
+  } finally {
+    if (revision === privateSessionRevision) {
+      pinMutationRevision++;
+      pendingPins.delete(id);
+      button.disabled = false;
+      render();
+    }
   }
 }
 
@@ -642,8 +807,14 @@ function resetFilters() {
   state.source = "All";
   state.search = "";
   state.view = "latest";
-  state.timeWindow = "month";
+  state.timeWindow = DEFAULT_WINDOW;
   localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+  if (privateSnapshotMode) {
+    snapshotWindowChosen = false;
+    snapshotWindowPreference = DEFAULT_WINDOW;
+    recoverSnapshotWindow();
+    renderFeedNotice({ offline: state.feedCached });
+  }
   syncControlValues();
   render();
 }
@@ -671,6 +842,10 @@ document.addEventListener("click", (event) => {
       ? timeWindowButton.dataset.timeWindow
       : "month";
     localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+    if (privateSnapshotMode) {
+      snapshotWindowChosen = true;
+      renderFeedNotice({ offline: state.feedCached });
+    }
     render();
     return;
   }
@@ -734,6 +909,10 @@ document.addEventListener("click", (event) => {
   const pinButton = event.target.closest("[data-pin-id]");
   if (pinButton) {
     const id = pinButton.dataset.pinId;
+    if (privateCatalogMode) {
+      void updatePrivatePin(id, pinButton);
+      return;
+    }
     state.pinned.has(id) ? state.pinned.delete(id) : state.pinned.add(id);
     persistPinned();
     render();
@@ -769,23 +948,25 @@ elements.clearFilters.addEventListener("click", () => {
   resetFilters();
 });
 
-window.addEventListener("beforeinstallprompt", (event) => {
-  event.preventDefault();
-  state.installPrompt = event;
-  elements.install.hidden = false;
-});
+if (elements.install) {
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    state.installPrompt = event;
+    elements.install.hidden = false;
+  });
 
-elements.install.addEventListener("click", async () => {
-  if (!state.installPrompt) return;
-  await state.installPrompt.prompt();
-  state.installPrompt = null;
-  elements.install.hidden = true;
-});
+  elements.install.addEventListener("click", async () => {
+    if (!state.installPrompt) return;
+    await state.installPrompt.prompt();
+    state.installPrompt = null;
+    elements.install.hidden = true;
+  });
 
-window.addEventListener("appinstalled", () => {
-  state.installPrompt = null;
-  elements.install.hidden = true;
-});
+  window.addEventListener("appinstalled", () => {
+    state.installPrompt = null;
+    elements.install.hidden = true;
+  });
+}
 
 elements.refresh.addEventListener("click", () => loadFeed());
 
@@ -806,7 +987,15 @@ window.addEventListener("scroll", () => {
   window.clearTimeout(sessionSaveTimer);
   sessionSaveTimer = window.setTimeout(saveReadingSession, 150);
 }, { passive: true });
-window.addEventListener("pagehide", saveReadingSession);
+window.addEventListener("pagehide", () => {
+  if (privateCatalogMode) clearPrivateView();
+  else saveReadingSession();
+});
+if (privateCatalogMode) {
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void Promise.resolve(feedLoadPromise).then(loadFeed);
+  });
+}
 
 const stickyHeader = document.querySelector(".app-header");
 const updateHeaderHeight = () => document.documentElement.style.setProperty("--app-header-height", `${stickyHeader.getBoundingClientRect().height}px`);
@@ -891,8 +1080,8 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
   filterPointerStartY = null;
 });
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261011-v26").catch(() => {}));
+if (!privateCatalogMode && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261201-v29").catch(() => {}));
 }
 
 loadFeed();

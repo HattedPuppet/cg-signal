@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -576,14 +577,22 @@ class MobileExportTests(unittest.TestCase):
         html = (site / "index.html").read_text(encoding="utf-8")
         javascript = (site / "app.js").read_text(encoding="utf-8")
         worker = (site / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('from "./domain.mjs"', javascript)
         self.assertIn('type="module"', html)
-        self.assertIn("app.js?v=20261011-v26", html)
-        self.assertIn("styles.css?v=20261011-v26", html)
-        self.assertIn('register("./sw.js?v=20261011-v26")', javascript)
-        self.assertIn('const CACHE_NAME = "cg-signal-mobile-v26"', worker)
-        self.assertIn("app.js?v=20261011-v26", worker)
-        self.assertIn("./domain.mjs", worker)
+        revision = re.search(r'app\.js\?v=(\d+-v(\d+))"', html)
+        self.assertIsNotNone(revision)
+        version, sequence = revision.groups()
+        self.assertGreaterEqual(int(sequence), 26)
+        self.assertIn(f"styles.css?v={version}", html)
+        self.assertIn(f'register("./sw.js?v={version}")', javascript)
+        self.assertIn(f'const CACHE_NAME = "cg-signal-mobile-v{sequence}"', worker)
+        for asset in ("app.js", "styles.css", "sw.js"):
+            self.assertIn(f"{asset}?v={version}", worker)
+        selector = (MODULE_PATH.parents[1] / "static" / "mobile-view.mjs").read_text(encoding="utf-8")
+        for module in ("domain.mjs", "mobile-view.mjs", "feed-list.mjs"):
+            specifier = f'"./{module}?v={version}"'
+            self.assertIn(f"from {specifier}", javascript)
+            self.assertIn(specifier, worker)
+        self.assertIn(f'from "./domain.mjs?v={version}"', selector)
         self.assertIn('fetch("./feed.json", { cache: "no-store", signal: controller.signal })', javascript)
         self.assertNotIn("reload(", javascript)
         self.assertIn(".then(async (response) =>", worker)
@@ -607,7 +616,6 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn('data-source-option', javascript)
         self.assertIn("function syncControlValues()", javascript)
         self.assertNotIn("function openExplore", javascript)
-        self.assertIn("function renderSourceButtons()", javascript)
         self.assertIn(".source-button", styles)
         self.assertIn(".header-search", styles)
         self.assertIn('id="scroll-top-button"', html)
@@ -658,7 +666,6 @@ class MobileExportTests(unittest.TestCase):
         self.assertNotIn("Add RSS", html)
         self.assertIn('disabledSources: "cg-signal-mobile:disabled-sources"', javascript)
         self.assertIn("function persistDisabledSources()", javascript)
-        self.assertIn("function articleHasEnabledSource(article)", javascript)
         self.assertNotIn("if (article.source_id) return !state.disabledSources", javascript)
         self.assertIn("function renderSourceManager()", javascript)
         self.assertNotIn("resultCount", javascript)
@@ -695,19 +702,11 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn('data-time-window="quarter"', html)
         self.assertIn('data-time-window="all"', html)
         self.assertIn('timeWindow: "cg-signal-mobile:time-window"', javascript)
-        self.assertIn("function articleWithinTimeWindow(article)", javascript)
-        self.assertIn('import { FeedList } from "./feed-list.mjs"', javascript)
-        self.assertIn('"./feed-list.mjs"', service_worker)
         self.assertIn('id="new-stories"', html)
         self.assertIn('id="more-stories"', html)
         self.assertIn("function readCachedFeed()", javascript)
         self.assertIn("applyFeed(cached)", javascript)
-        self.assertIn("cg-signal-mobile-v26", service_worker)
-        self.assertIn("styles.css?v=20261011-v26", service_worker)
-        self.assertIn("app.js?v=20261011-v26", service_worker)
         self.assertIn("./domain.mjs", service_worker)
-        self.assertIn("sw.js?v=20261011-v26", javascript)
-        self.assertIn("sw.js?v=20261011-v26", service_worker)
         self.assertIn("fetch(event.request)", service_worker)
         self.assertIn("feedList.render(articles", javascript)
         self.assertNotIn("function articleRecencyBucket(article)", javascript)
