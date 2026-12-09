@@ -106,6 +106,20 @@ class MobileExportTests(unittest.TestCase):
             self.assertEqual(briefing["generated_at"], feed["generated_at"])
             self.assertEqual(briefing["articles"][0]["id"], record["collector_id"])
 
+    def test_uncatalogable_dates_and_duplicate_keys_do_not_break_public_release(self):
+        payload = self.fixture()
+        article = payload["articles"][0]
+        payload["articles"].extend([
+            {**article, "id": "duplicate-for-same-url"},
+            {**article, "id": "overflow", "url": "https://example.com/old", "published_at": "0001-01-01T00:00:00+01:00"},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            output = build_mobile.build_site(Path(directory) / "site", payload)
+            feed = json.loads((output / "feed.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(feed["articles"]), 3)
+            self.assertTrue(all(item["cloud_bookmarkable"] is False for item in feed["articles"]))
+            self.assertEqual(list((output / "catalog-records").glob("*.json")), [])
+
     def test_invalid_briefing_timestamp_does_not_replace_existing_output(self):
         payload = self.fixture()
         for bad_timestamp in ("not a timestamp", "0001-01-02T00:00:00+00:00"):
