@@ -50,7 +50,9 @@ def normalized(value: str) -> str:
 def evidence_for(article: dict) -> dict:
     title = format_text(article.get("title"), 400)
     # A lead card can inherit the longest summary from a different publisher.
-    excerpt = "" if article.get("related") else format_text(article.get("summary"), 240)
+    cluster_size = article.get("cluster_size")
+    clustered = bool(article.get("related")) or (type(cluster_size) is int and cluster_size > 1)
+    excerpt = "" if clustered else format_text(article.get("summary"), 240)
     if excerpt.endswith((".jpg", ".png")) or excerpt == "3D人-3dnchu-":
         excerpt = ""
     return {"title": title, "excerpt": excerpt}

@@ -54,6 +54,7 @@ class AiCategoriesTests(unittest.TestCase):
         unknown = story(3)
         first_data = ai.evidence_for(first)
         self.assertEqual(first_data["excerpt"], "")
+        self.assertEqual(ai.evidence_for(story(4, cluster_size=2, related=[]))["excerpt"], "")
         cache = {ai.cache_key(first_data): ai.TOOLS, ai.cache_key(ai.evidence_for(unknown)): ai.UNKNOWN}
         def fail(*args, **kwargs):
             self.fail("Should not run inference")
