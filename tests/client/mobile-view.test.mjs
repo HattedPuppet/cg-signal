@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { selectMobileView } from "../../static/mobile-view.mjs";
+
+const now = new Date("2026-11-30T12:00:00Z");
+const articles = [
+  ["a", "one", "Blender"], ["b", "two", "Unity"], ["c", "one", "Unity"],
+].map(([id, source_id, software_group]) => ({ id, source_id, software_group, lane: "Tech & Development", published_at: "2026-11-30T10:00:00Z" }));
+articles[2].sources = [{ id: "one" }, { id: "two" }];
+const filters = { view: "latest", lane: "All", source: "All", category: "All", search: "", pinned: new Set(["a", "c"]), disabledSources: new Set(), timeWindow: "month" };
+const ids = view => view.visible.map(a => a.id);
+
+test("phone facets exclude only their own selection and preserve card order", () => {
+  const view = selectMobileView(articles, { ...filters, source: "one", category: "Unity", search: "#is:new" }, { now });
+  assert.deepEqual(ids(view), ["c"]);
+  assert.deepEqual([...view.categories], [["Blender", 1], ["Unity", 1]]);
+  assert.deepEqual([...view.sources], [["two", 2], ["one", 1]]);
+  assert.equal(view.categoryTotal, 2);
+  assert.equal(view.sourceTotal, 2);
+  assert.equal(view.laneTotal, 3);
+  const partial = selectMobileView(articles, { ...filters, disabledSources: new Set(["one"]) }, { now });
+  assert.deepEqual(ids(partial), ["b", "c"]);
+  assert.equal(partial.pinnedCount, 1);
+});
+
+test("Pins bypass recency without leaking saved-only cards into private Latest or inflating private source counts", () => {
+  const savedOnly = { ...articles[0], id: "old", catalog_saved_only: true, published_at: "2026-05-10T10:00:00Z" };
+  const feed = [savedOnly, ...articles];
+  const pins = { ...filters, view: "pinned", pinned: new Set(["old"]) };
+  for (const privateSnapshot of [false, true]) {
+    const view = selectMobileView(feed, pins, { now, privateSnapshot });
+    assert.deepEqual(ids(view), ["old"]);
+    assert.equal(view.categoryTotal, 1);
+    assert.equal(view.laneTotal, 1);
+    assert.equal(view.sourceTotal, privateSnapshot ? 1 : 4);
+  }
+  const latest = selectMobileView(feed, { ...filters, timeWindow: "all" }, { now, privateSnapshot: true });
+  assert.deepEqual(ids(latest), ["a", "b", "c"]);
+  const searched = selectMobileView(feed, { ...pins, search: "#is:new" }, { now, privateSnapshot: true });
+  assert.equal(searched.sourceTotal, 0);
+  assert.equal(searched.laneTotal, 1);
+});

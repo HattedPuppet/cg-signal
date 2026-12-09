@@ -8,9 +8,9 @@
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=20261011-v26" />
+    <link rel="stylesheet" href="./styles.css?v=20261201-v29" />
     <title>CG Signal Mobile</title>
-    <script src="./app.js?v=20261011-v26" type="module"></script>
+    <script src="./app.js?v=20261201-v29" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#story-list">Skip to stories</a>
@@ -25,7 +25,7 @@
         <div class="header-actions">
           <label class="search-box header-search" for="search-input">
             <span aria-hidden="true">⌕</span>
-            <input id="search-input" data-search-input type="search" autocomplete="off" placeholder="Search or #unreal…" />
+            <input id="search-input" data-search-input type="search" autocomplete="off" aria-label="Search articles" placeholder="Search or #unreal…" />
             <button id="clear-search" data-clear-search type="button" aria-label="Clear search" hidden>×</button>
           </label>
           <button id="install-button" class="install-button" type="button" hidden>
@@ -116,7 +116,9 @@
         <span aria-hidden="true">◎</span>
         <div>
           <strong>Public feed, private reading</strong>
-          <p>This mobile edition contains public RSS excerpts only. Pins stay on this phone; desktop history remains on your PC.</p>
+          <p>This mobile edition contains public RSS excerpts only. Pins stay on this phone unless you export and migrate them.</p>
+          <p><a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a></p>
+          <button type="button" id="export-pins">Download pins for migration</button>
         </div>
       </section>
     </main>

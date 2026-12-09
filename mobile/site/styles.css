@@ -412,12 +412,10 @@ button { color: inherit; }
   background: var(--category-accent);
 }
 
-.category-button strong { font-size: 8px; opacity: .55; }
-
-.category-button.is-active {
-  border-color: color-mix(in srgb, var(--category-accent) 55%, var(--line));
-  background: color-mix(in srgb, var(--category-accent) 17%, var(--card));
-  color: var(--ink);
+.category-button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--card);
 }
 
 .notice {

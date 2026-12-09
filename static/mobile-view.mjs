@@ -1,0 +1,49 @@
+import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261201-v29";
+
+const DAY = 86_400_000;
+
+function increment(counts, key) {
+  counts.set(key, (counts.get(key) || 0) + 1);
+}
+
+// Derive a render model without DOM, storage, or sorting. Articles arrive in
+// display order. Each facet counts matches *without its own selection*.
+export function selectMobileView(articles, filters, { privateSnapshot = false, now = new Date() } = {}) {
+  const { view, lane, source, category, search, pinned, disabledSources, timeWindow } = filters;
+  const searchMatches = compileSearch(search, {
+    isStatus: (article, value) => value === "new" && now - Date.parse(article.published_at) < DAY,
+  });
+  const result = {
+    visible: [], pinnedCount: 0, laneTotal: 0, sourceTotal: 0, categoryTotal: 0,
+    lanes: new Map(), sources: new Map(), categories: new Map(),
+  };
+
+  for (const article of articles) {
+    const ids = articleSourceIds(article);
+    if (ids.size && disabledSources.size && [...ids].every(id => disabledSources.has(id))) continue;
+    const isPinned = pinned.has(article.id);
+    if (isPinned) result.pinnedCount++;
+    const inView = view === "pinned" ? isPinned
+      : !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
+    if (inView) {
+      result.laneTotal++;
+      increment(result.lanes, article.lane);
+    }
+    // The public phone source picker shows the whole enabled catalog in Pins;
+    // private snapshot Pins only count pinned articles. Never widen the list.
+    if (!inView && !(view === "pinned" && !privateSnapshot)) continue;
+    if (lane !== "All" && article.lane !== lane) continue;
+    if (!searchMatches(article)) continue;
+    const categories = articleCategories(article);
+    const categoryMatches = category === "All" || categories.includes(category);
+    if (categoryMatches) {
+      result.sourceTotal++;
+      for (const id of ids) increment(result.sources, id);
+    }
+    if (!inView || (source !== "All" && !ids.has(source))) continue;
+    result.categoryTotal++;
+    for (const name of categories) increment(result.categories, name);
+    if (categoryMatches) result.visible.push(article);
+  }
+  return result;
+}

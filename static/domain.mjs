@@ -117,6 +117,16 @@ export function articleCategories(article = {}) {
   return tags.length ? tags : [softwareGroup(article)];
 }
 
+export function facetCounts(articles, valuesForArticle) {
+  const counts = new Map();
+  articles.forEach((article) => {
+    valuesForArticle(article).forEach((value) => {
+      counts.set(value, (counts.get(value) || 0) + 1);
+    });
+  });
+  return counts;
+}
+
 export function articleTopics(article = {}) {
   if (softwareGroup(article) !== "Production techniques") return [];
   const tags = [...new Set(article.topic_tags || [])].filter(Boolean);
@@ -216,12 +226,19 @@ export function matchesSearchToken(article, token, { isStatus } = {}) {
  * Match every search token.  The callback is intentionally supplied by the
  * caller because desktop and mobile supply different #is state callbacks.
  */
-export function matchesSearch(article, query, options = {}) {
-  const normalizedOptions = options || {};
-  return searchTokens(query).every((token) => {
-    const matched = matchesSearchToken(article, token, normalizedOptions);
-    return token.negative ? !matched : matched;
-  });
+export function compileSearch(query, options = {}) {
+  const tokens = searchTokens(query);
+  if (!tokens.length) return () => true;
+  return article => {
+    for (const token of tokens) {
+      if (matchesSearchToken(article, token, options) === token.negative) return false;
+    }
+    return true;
+  };
+}
+
+export function matchesSearch(article, query, options) {
+  return compileSearch(query, options || {})(article);
 }
 
 export function publicationWindowStart(timeWindow = "month", now = new Date()) {
@@ -255,6 +272,14 @@ export function articleWithinPublicationWindow(article, timeWindow = "month", no
   if (!articleIsPublishable(article, now)) return false;
   const start = publicationWindowStart(timeWindow, now);
   return !start || new Date(article.published_at) >= start;
+}
+
+// For a dated cloud snapshot only. Never let an automatically selected
+// calendar window hide an otherwise readable snapshot at a month boundary.
+export function availablePublicationWindow(articles, preferred = "month", now = new Date()) {
+  const candidates = preferred === "month" ? ["month", "quarter", "all"]
+    : preferred === "quarter" ? ["quarter", "all"] : ["all"];
+  return candidates.find(window => articles.some(article => articleWithinPublicationWindow(article, window, now))) ?? preferred;
 }
 
 export function feedPayloadHasSchema(payload) {

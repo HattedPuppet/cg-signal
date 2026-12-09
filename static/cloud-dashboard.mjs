@@ -1,0 +1,147 @@
+// Back the original desktop UI with the same private snapshot and bookmark
+// keys as the phone reader. The desktop Python APIs are never called here.
+import { articleIsPublishable, articleSourceIds, feedPayloadIsStructurallyCompatible, compileSearch } from "./domain.mjs";
+
+const key = ({ source_id, url }) => JSON.stringify([source_id, url]);
+const order = (a, b) => Date.parse(b.published_at) - Date.parse(a.published_at) || a.id.localeCompare(b.id);
+const json = value => Response.json(value);
+
+export function cloudDashboard(stopOnDenial) {
+  let feed, feedRead, ended = false;
+  let muted = new Set();
+  // Key by publisher URL, not by the view-specific article ID. Legacy IDs
+  // remain intact in the snapshot; the archive uses the catalog projection.
+  const confirmed = new Map();
+  const session = new AbortController();
+
+  function close() {
+    ended = true;
+    session.abort();
+    feed = undefined;
+    confirmed.clear();
+    muted.clear();
+  }
+
+  async function request(path, init = {}) {
+    if (ended) throw new Error("Sign in required");
+    const response = await fetch(path, { ...init, cache: "no-store", redirect: "manual",
+      signal: AbortSignal.any([session.signal, AbortSignal.timeout(20000)]) });
+    if (response.status === 401 || response.status === 403 || response.type === "opaqueredirect") {
+      close();
+      stopOnDenial();
+      throw new Error("Sign in required");
+    }
+    if (!response.ok) {
+      const error = new Error(`Catalog request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    return response;
+  }
+
+  function readFeed(refresh = false) {
+    if (feedRead) return feedRead;
+    if (feed && !refresh) return Promise.resolve(feed);
+    feedRead = (async () => {
+      const response = await request("/feed.json");
+      if (response.headers.get("X-CG-Signal-Snapshot") !== "1") throw new Error("Snapshot unavailable");
+      const payload = await response.json();
+      if (ended || !feedPayloadIsStructurallyCompatible(payload)) throw new Error("Snapshot unavailable");
+      const sources = new Map(payload.sources.map(source => [source.id, source]));
+      const articles = payload.articles.filter(article => articleIsPublishable(article)).map(article => ({
+        ...article,
+        sources: article.sources?.length ? article.sources : [sources.get(article.source_id) ?? {
+          id: article.source_id, name: article.source, accent: article.accent || "#7fa9ff", site: article.source_site || "",
+        }],
+      }));
+      feed = { ...payload, articles, warnings: payload.unavailable_sources || [], history_count: articles.length };
+      return feed;
+    })().finally(() => { feedRead = undefined; });
+    return feedRead;
+  }
+
+  function combined(payload) {
+    const byKey = new Map(payload.articles.map(article => [key(article), article]));
+    for (const [id, article] of confirmed) {
+      if (byKey.has(id) || !articleIsPublishable(article)) continue;
+      byKey.set(id, { ...article, sources: [{ id: article.source_id, name: article.source, accent: article.accent }], related: [] });
+    }
+    return [...byKey.values()];
+  }
+
+  async function readState() {
+    const [payload, response] = await Promise.all([readFeed(), request("/api/v1/saved/feed")]);
+    const saved = await response.json();
+    if (ended || !feedPayloadIsStructurallyCompatible(saved)) throw new Error("Saved articles unavailable");
+    confirmed.clear();
+    for (const article of saved.articles) confirmed.set(key(article), article);
+    return json({ saved: summary(payload).savedIds, muted_sources: [...muted] });
+  }
+
+  function summary(payload = feed) {
+    if (ended || !payload) return { savedIds: [], sources: [], count: 0 };
+    const articles = combined(payload);
+    const sources = new Map(payload.sources.map(source => [source.id, source]));
+    for (const article of articles) {
+      const source = sources.get(article.source_id);
+      if (source?.archived) source.count++;
+      else if (!source) sources.set(article.source_id, {
+        id: article.source_id, name: article.source, accent: article.accent || "#7fa9ff", archived: true, count: 1,
+      });
+    }
+    return { savedIds: articles.filter(article => confirmed.has(key(article))).map(article => article.id),
+      count: articles.length, sources: [...sources.values()] };
+  }
+
+  async function writeBookmark(article, saved) {
+    // Each click specifies one idempotent operation. Never skip a PUT based
+    // on tab state: a previous response may have been lost after committing.
+    const acknowledgement = await (await request("/api/v1/saved", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: article.source_id, url: article.url, saved }) })).json();
+    if (ended) throw new Error("Sign in required");
+    if (acknowledgement?.saved !== saved) throw new Error("Unexpected bookmark acknowledgement");
+    if (saved) confirmed.set(key(article), article);
+    else confirmed.delete(key(article));
+  }
+
+  async function history(params, { savedIds } = {}) {
+    const payload = await readFeed();
+    const articles = combined(payload);
+    const q = params.get("q") || "";
+    const lane = params.get("lane");
+    const sources = new Set((params.get("sources") || "").split(",").filter(Boolean));
+    const cutoff = Date.parse(params.get("new_after") || "");
+    const offset = Math.max(0, Number(params.get("offset")) || 0);
+    const limit = Math.min(60, Math.max(1, Number(params.get("limit")) || 60));
+    const searchMatches = compileSearch(q, {
+      isStatus: (item, value) => value === "new" ? Date.parse(item.published_at) > cutoff
+        : ["saved", "library"].includes(value) && (savedIds ? savedIds.has(item.id) : confirmed.has(key(item))),
+    });
+    const filtered = articles.filter(article => {
+      if (lane && lane !== "All" && article.lane !== lane) return false;
+      if (sources.size && ![...articleSourceIds(article)].some(id => sources.has(id))) return false;
+      return searchMatches(article);
+    }).sort(order);
+    return json({ articles: filtered.slice(offset, offset + limit), total: filtered.length, has_more: filtered.length > offset + limit,
+      history_count: articles.length });
+  }
+
+  return {
+    close,
+    summary,
+    writeBookmark,
+    async fetch(path, options = {}, view = {}) {
+      if (ended) throw new Error("Sign in required");
+      const url = new URL(path, location.origin);
+      if (url.pathname === "/api/feed" || url.pathname === "/api/feed/refresh") return json(await readFeed(true));
+      if (url.pathname === "/api/history") return history(url.searchParams, view);
+      if (url.pathname === "/api/state") {
+        if (options.method !== "POST") return readState();
+        muted = new Set(JSON.parse(options.body).muted_sources);
+        return json({ ok: true });
+      }
+      if (url.pathname === "/api/sources" && !options.method) return json({ sources: (await readFeed()).sources });
+      return Response.json({ error: "Custom RSS sources are managed in the local desktop app." }, { status: 405 });
+    },
+  };
+}

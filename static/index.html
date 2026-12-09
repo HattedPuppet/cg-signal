@@ -21,7 +21,7 @@
     <a class="skip-link" href="#stories">Skip to stories</a>
 
     <div class="app-shell">
-      <aside id="desktop-sidebar" class="sidebar" aria-label="Dashboard navigation">
+      <aside hidden id="desktop-sidebar" class="sidebar" aria-label="Dashboard navigation">
         <p class="sidebar-kicker">Your creative-tech feed</p>
 
         <nav class="primary-nav" aria-label="Views">
@@ -62,7 +62,8 @@
           <span class="privacy-mark" aria-hidden="true">◎</span>
           <div>
             <strong>Private by design</strong>
-            <p>No account. No tracking. Your saved stories stay on this computer.</p>
+            <p>Your saved stories stay on this computer. The separate cloud catalog requires sign-in.</p>
+            <a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a>
           </div>
         </div>
 
@@ -74,7 +75,7 @@
         </div>
       </aside>
 
-      <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="desktop-sidebar" aria-expanded="true" aria-label="Hide navigation panel" title="Hide navigation panel">
+      <button hidden id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="desktop-sidebar" aria-expanded="true" aria-label="Hide navigation panel" title="Hide navigation panel">
         <span class="sidebar-toggle-icon" data-sidebar-toggle-icon aria-hidden="true">‹</span>
       </button>
 
@@ -153,7 +154,7 @@
             <div id="software-filter-group" class="software-filter-group">
               <span class="software-filter-label">Categories</span>
               <div id="software-filters" class="software-filters" role="group" aria-label="Filter Latest Signal by software or context">
-                <button class="facet-button software-button is-active" type="button" data-software="All" aria-pressed="true">All categories <strong>—</strong></button>
+                <button class="facet-button software-button" type="button" data-software="All" aria-pressed="true">All categories <strong>—</strong></button>
               </div>
             </div>
 
@@ -180,6 +181,7 @@
             <article class="story-card skeleton-card"><div></div><span></span><span></span><span></span></article>
           </div>
 
+          <button id="more-latest" class="text-button" type="button" hidden>Show more stories</button>
           <div id="empty-state" class="empty-state" hidden>
             <span aria-hidden="true">◇</span>
             <h2>No signal here yet</h2>
