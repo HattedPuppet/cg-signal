@@ -790,6 +790,20 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await expect(mobileSaved.locator(".story-card:not(.skeleton)").filter({ hasText: baseline.articles[1].title })).toBeVisible();
     await expect(mobileSaved.locator(".story-card:not(.skeleton)").filter({ hasText: baseline.articles[0].title })).toHaveCount(0);
     await mobileSaved.close();
+    const latestPhone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await latestPhone.goto(localOrigin);
+    const latestPhoneCards = latestPhone.locator(".story-card:not(.skeleton)");
+    await expect(latestPhoneCards).toHaveCount(2);
+    const [firstRow, secondRow] = baseline.articles;
+    const groupedPhoneFeed = { ...baseline, articles: [firstRow, secondRow,
+      { ...secondRow, id: "new-hidden-secondary", ai_grouped_into: firstRow.id }] };
+    groupedPhoneFeed.articles[0] = { ...firstRow, title: "Updated grouped private lead" };
+    await latestPhone.route("**/feed.json", route => route.fulfill({ headers: { "X-CG-Signal-Snapshot": "1" }, json: groupedPhoneFeed }));
+    await latestPhone.getByRole("button", { name: "Check for updates" }).click();
+    await expect(latestPhoneCards.first().getByRole("heading")).toHaveText("Updated grouped private lead");
+    await expect(latestPhoneCards).toHaveCount(2);
+    await expect(latestPhone.locator("#new-stories")).toBeHidden();
+    await latestPhone.close();
     const grouped = { ...baseline, articles: baseline.articles.map((article, index) => index
       ? { ...article, ai_grouped_into: baseline.articles[0].id } : article) };
     await desktop.route("**/feed.json", route => route.fulfill({ headers: { "X-CG-Signal-Snapshot": "1" }, json: grouped }));

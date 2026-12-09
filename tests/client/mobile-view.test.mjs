@@ -24,8 +24,9 @@ test("phone facets exclude only their own selection and preserve card order", ()
 });
 
 test("private Latest hides the grouped secondary but Pins keeps it addressable", () => {
-  const feed = [articles[0], { ...articles[1], ai_grouped_into: "a" }];
+  const feed = [articles[0], { ...articles[1], ai_grouped_into: "a", summary: "A distinctive nebula" }];
   assert.deepEqual(ids(selectMobileView(feed, filters, { now, privateSnapshot: true })), ["a"]);
+  assert.deepEqual(ids(selectMobileView(feed, { ...filters, search: "nebula" }, { now, privateSnapshot: true })), ["b"]);
   assert.deepEqual(ids(selectMobileView(feed, { ...filters, view: "pinned", pinned: new Set(["b"]) }, { now, privateSnapshot: true })), ["b"]);
 });
 

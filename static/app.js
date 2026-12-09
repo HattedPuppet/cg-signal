@@ -459,11 +459,14 @@ function desktopStatusMatches(article, value) {
 
 function latestPool(inWindow) {
   const searchMatches = compileSearch(state.search, { isStatus: desktopStatusMatches });
-  return inWindow.filter((article) => {
+  const matching = inWindow.filter((article) => {
     if (!matchesSource(article)) return false;
     if (state.lane !== "All" && (article.lane || "Tech & Development") !== state.lane) return false;
     return searchMatches(article);
   });
+  if (!cloudMode || !state.search.trim()) return matching;
+  const leads = new Set(applyFacetFilters(matching).map(article => article.id));
+  return matching.filter(article => !article.ai_grouped_into || !leads.has(article.ai_grouped_into));
 }
 
 function productionTopicsActive() {
@@ -825,7 +828,8 @@ function render() {
     }
     renderSources(sources);
   }
-  const inWindow = state.articles.filter(article => (!cloudMode || !article.ai_grouped_into) && articleWithinTimeWindow(article));
+  const inWindow = state.articles.filter(article =>
+    (!cloudMode || !article.ai_grouped_into || (state.view === "all" && state.search.trim())) && articleWithinTimeWindow(article));
   const pool = state.view === "all" ? latestPool(inWindow) : [];
   if (elements.cloudHistoryScope) elements.cloudHistoryScope.hidden = state.view !== "history";
   renderFacetFilters(pool);
@@ -949,7 +953,7 @@ function updateDashboard(payload, { background = false } = {}) {
   render();
   if (cloudMode && background && usesHistoryView()) void loadHistory();
   if (background && previousIds.size) {
-    const arrived = state.articles.filter((article) => !previousIds.has(article.id)).length;
+    const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
       elements.notice.textContent = `${arrived} new ${arrived === 1 ? "story has" : "stories have"} arrived. The board is up to date.`;
       elements.notice.hidden = false;

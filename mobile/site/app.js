@@ -556,7 +556,7 @@ function receiveFeed(payload) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
   const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
-  const hasNewStories = payload.articles.some((article) => articleIsPublishable(article) && !knownIds.has(article.id));
+  const hasNewStories = payload.articles.some((article) => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);

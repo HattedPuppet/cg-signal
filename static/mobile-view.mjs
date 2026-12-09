@@ -18,13 +18,26 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     lanes: new Map(), sources: new Map(), categories: new Map(),
   };
 
+  const searchActive = Boolean(search?.trim());
+  const byId = searchActive ? new Map(articles.map(article => [article.id, article])) : null;
+  const leadMatches = id => {
+    const lead = byId?.get(id);
+    if (!lead || (privateSnapshot && lead.catalog_saved_only)) return false;
+    const ids = articleSourceIds(lead);
+    return !(ids.size && disabledSources.size && [...ids].every(sourceId => disabledSources.has(sourceId)))
+      && (source === "All" || ids.has(source))
+      && (lane === "All" || lane === lead.lane)
+      && (category === "All" || articleCategories(lead).includes(category))
+      && searchMatches(lead) && articleWithinPublicationWindow(lead, timeWindow, now);
+  };
   for (const article of articles) {
     const ids = articleSourceIds(article);
     if (ids.size && disabledSources.size && [...ids].every(id => disabledSources.has(id))) continue;
     const isPinned = pinned.has(article.id);
     if (isPinned) result.pinnedCount++;
     const inView = view === "pinned" ? isPinned
-      : !article.ai_grouped_into && !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
+      : (!article.ai_grouped_into || (searchActive && !leadMatches(article.ai_grouped_into))) &&
+        !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
     if (inView) {
       result.laneTotal++;
       increment(result.lanes, article.lane);
