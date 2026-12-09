@@ -579,7 +579,10 @@ test("AI groups hide the secondary card from Latest but preserve its pin", async
     const payload = await (await page.request.get(`${url}feed.json`)).json();
     const [lead, duplicate] = payload.articles;
     duplicate.ai_grouped_into = lead.id;
-    duplicate.summary = "The secondary mentions a uniquely searchable nebula color.";
+    duplicate.summary = "Shared deliberate term. The secondary mentions a uniquely searchable nebula color.";
+    lead.summary = "Shared deliberate term.";
+    lead.software_tags = ["Blender"];
+    duplicate.software_tags = ["Houdini"];
     lead.related = [{ title: duplicate.title, url: duplicate.url, source: duplicate.source, published_at: duplicate.published_at }];
     await page.addInitScript(id => localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify([id])), duplicate.id);
     await page.route("**/feed.json", route => route.fulfill({ json: payload }));
@@ -594,6 +597,13 @@ test("AI groups hide the secondary card from Latest but preserve its pin", async
     await expect(cards).toHaveCount(1);
     await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
     await expect(page.locator('[data-source-option="All"] strong')).toHaveText("1");
+    await page.getByRole("searchbox").fill("deliberate");
+    await expect(cards.first().getByRole("heading")).toHaveText(lead.title);
+    const category = page.locator('[data-category="Houdini"]').first();
+    await expect(category).toHaveCount(1);
+    await category.evaluate(button => button.click());
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await category.evaluate(button => button.click());
     await page.getByRole("searchbox").fill("");
     await page.getByRole("button", { name: /Pinned/ }).click();
     await expect(cards).toHaveCount(1);

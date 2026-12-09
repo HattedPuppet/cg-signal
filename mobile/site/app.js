@@ -275,6 +275,16 @@ function visibleArticles() {
 }
 
 function categoryCounts() {
+  if (state.view !== "pinned" && state.search.trim()) {
+    const buckets = new Map();
+    for (const article of state.articles.filter(matchesBaseCriteria)) {
+      for (const category of articleCategories(article)) {
+        if (!buckets.has(category)) buckets.set(category, []);
+        buckets.get(category).push(article);
+      }
+    }
+    return new Map([...buckets].map(([category, rows]) => [category, matchingCards(rows, () => true).length]));
+  }
   const counts = new Map();
   matchingCards(state.articles, matchesBaseCriteria).forEach((article) => {
     articleCategories(article).forEach((category) => counts.set(category, (counts.get(category) || 0) + 1));
