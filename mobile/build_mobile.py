@@ -540,6 +540,9 @@ def build_site(
     thumbnail_root: Path | None = None,
     thumbnail_anchor: Path | None = None,
 ) -> Path:
+    generated = bounded_string(payload.get("generated_at"), required=True, maximum=128)
+    if generated is not None and parsed_datetime(generated) is None:
+        raise ValueError("The briefing needs a valid feed timestamp.")
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
@@ -553,6 +556,7 @@ def build_site(
         thumbnail_root,
         thumbnail_anchor=thumbnail_anchor,
     )
+    write_catalog_records(output, final_payload)
     (output / "feed.json").write_text(
         json.dumps(final_payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
@@ -561,7 +565,6 @@ def build_site(
         json.dumps(briefing_snapshot(final_payload), ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
-    write_catalog_records(output, final_payload)
     return output
 
 
