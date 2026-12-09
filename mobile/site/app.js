@@ -237,8 +237,12 @@ function articleHasEnabledSource(article) {
   return sourceIds.size === 0 || [...sourceIds].some((id) => !state.disabledSources.has(id));
 }
 
+function matchesLatestWindow(article) {
+  return !article.ai_grouped_into && articleWithinTimeWindow(article);
+}
+
 function matchesBaseFilters(article) {
-  if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
+  if (state.view !== "pinned" && !matchesLatestWindow(article)) return false;
   if (!articleHasEnabledSource(article)) return false;
   if (state.lane !== "All" && article.lane !== state.lane) return false;
   if (state.source !== "All" && !articleSourceIds(article).has(state.source)) return false;
@@ -291,7 +295,7 @@ function renderCategories() {
 
 function sourceContext() {
   const articles = state.articles.filter((article) => {
-    if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
+    if (state.view !== "pinned" && !matchesLatestWindow(article)) return false;
     if (!articleHasEnabledSource(article)) return false;
     if (state.lane !== "All" && article.lane !== state.lane) return false;
     if (!matchesSearch(article)) return false;
@@ -348,6 +352,9 @@ function storyMarkup(article) {
     .filter((reason) => reason !== category)
     .slice(0, 2);
   const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
+  const related = (article.related || []).filter(item => safeUrl(item.url) !== "#");
+  const relatedMarkup = related.length ? `<details class="story-related"><summary>Related coverage (${related.length})</summary><ul>${related.map(item =>
+    `<li><a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a> · ${escapeHtml(item.source)}</li>`).join("")}</ul></details>` : "";
   return `
     <article class="story-card" style="--story-accent:${escapeHtml(article.accent || SOFTWARE_GROUP_COLORS[category] || "#7fa9ff")}">
       <div class="story-image${image ? "" : " no-image"}">
@@ -363,6 +370,7 @@ function storyMarkup(article) {
         <h3><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a></h3>
         <p>${escapeHtml(trimSummary(article.summary))}</p>
         ${reasons.length ? `<div class="reason-list">${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}</div>` : ""}
+        ${relatedMarkup}
         <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}">${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
       </div>
     </article>`;
@@ -389,7 +397,7 @@ function renderNewStoriesBanner() {
 }
 
 function updateLaneCounts() {
-  const enabledArticles = state.articles.filter((article) => articleHasEnabledSource(article) && (state.view === "pinned" ? state.pinned.has(article.id) : articleWithinTimeWindow(article)));
+  const enabledArticles = state.articles.filter((article) => articleHasEnabledSource(article) && (state.view === "pinned" ? state.pinned.has(article.id) : matchesLatestWindow(article)));
   document.querySelectorAll("[data-lane]").forEach((button) => {
     const lane = button.dataset.lane;
     const count = lane === "All" ? enabledArticles.length : enabledArticles.filter((article) => article.lane === lane).length;
@@ -892,7 +900,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261011-v26").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261209-v30").catch(() => {}));
 }
 
 loadFeed();
