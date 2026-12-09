@@ -76,6 +76,7 @@ class MobileExportTests(unittest.TestCase):
 
     def test_build_publishes_a_public_bookmark_record_and_matching_briefing(self):
         payload = self.fixture()
+        payload["generated_at"] = "2026-07-16x12:00:00+02:00"
         article = payload["articles"][0]
         article["title"] = "制作ワークフロー"
         article["url"] = "https://example.com/制作"
@@ -85,6 +86,7 @@ class MobileExportTests(unittest.TestCase):
             {**article, "id": "x" * 201, "url": "https://example.com/long-id"},
             {**article, "source_id": "x" * 201, "url": "https://example.com/long-source-id"},
             {**article, "source": "x" * 301, "url": "https://example.com/long-source-name"},
+            {**article, "id": "bad-host", "url": "https://%zz/"},
         ])
         key = b'[' + json.dumps(article["source_id"]).encode() + b',' + json.dumps(article["url"], ensure_ascii=False).encode() + b']'
         with tempfile.TemporaryDirectory() as directory:
@@ -99,7 +101,8 @@ class MobileExportTests(unittest.TestCase):
             self.assertNotIn("private_note", raw)
             self.assertNotIn("excerpt", record)
             self.assertEqual(len(record["topic"]), 120)
-            self.assertEqual(len(feed["articles"]), 5)
+            self.assertEqual(feed["generated_at"], "2026-07-16T10:00:00+00:00")
+            self.assertEqual(len(feed["articles"]), 6)
             self.assertTrue(all(item["cloud_bookmarkable"] is False for item in feed["articles"][1:]))
             self.assertEqual(list((output / "catalog-records").glob("*.json")), [path])
             briefing = json.loads((output / "briefing.json").read_text(encoding="utf-8"))
@@ -122,7 +125,7 @@ class MobileExportTests(unittest.TestCase):
 
     def test_invalid_briefing_timestamp_does_not_replace_existing_output(self):
         payload = self.fixture()
-        for bad_timestamp in ("not a timestamp", "0001-01-02T00:00:00+00:00"):
+        for bad_timestamp in ("not a timestamp", "0001-01-02T00:00:00+00:00", "0001-01-04T00:00:00+01:00", "", 123, "x" * 129):
             with self.subTest(timestamp=bad_timestamp), tempfile.TemporaryDirectory() as directory:
                 payload["generated_at"] = bad_timestamp
                 output = Path(directory)

@@ -2,10 +2,27 @@
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
+from ipaddress import ip_address
 import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+
+
+def bookmark_url(url: str) -> bool:
+    if len(url) > 2048 or not url.startswith(("https://", "http://")) or re.search(r"[\s\x00-\x1f\x7f#\\]", url):
+        return False
+    host = urlsplit(url).hostname or ""  # The public feed has already checked the URL components.
+    if "%" in host:
+        return False
+    try:
+        ip_address(host)
+        return True
+    except ValueError:
+        labels = host.removesuffix(".").split(".")
+        return bool(re.fullmatch(r"[a-z][a-z0-9-]*", labels[-1]) and not re.fullmatch(r"0x[\da-f]*", labels[-1])
+                    and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels))
 
 
 def write_catalog_records(output: Path, feed: dict[str, Any]) -> None:
@@ -17,8 +34,7 @@ def write_catalog_records(output: Path, feed: dict[str, Any]) -> None:
         tags = article["topic_tags"] + article["software_tags"]
         if (
             keys[source_id, url] != 1 or not source_id.strip() or len(source_id) > 200 or len(article["id"]) > 200
-            or len(article["source"]) > 300 or len(url) > 2048 or not url.startswith(("https://", "http://"))
-            or re.search(r"[\s\x00-\x1f\x7f#\\]", url)
+            or len(article["source"]) > 300 or not bookmark_url(url)
             or any("\0" in value for value in [source_id, article["id"], article["title"], article["source"], article["topic"], *tags])
         ):
             article["cloud_bookmarkable"] = False

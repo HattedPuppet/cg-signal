@@ -315,6 +315,7 @@ def briefing_window(timestamp: Any) -> tuple[datetime, datetime]:
     if generated is None:
         raise ValueError("The briefing needs a valid feed timestamp.")
     try:
+        generated = generated.astimezone(timezone.utc)
         return generated, generated - BRIEFING_WINDOW
     except OverflowError as exc:
         raise ValueError("The briefing needs a valid feed timestamp.") from exc
@@ -547,9 +548,12 @@ def build_site(
     thumbnail_root: Path | None = None,
     thumbnail_anchor: Path | None = None,
 ) -> Path:
-    generated = bounded_string(payload.get("generated_at"), required=True, maximum=128)
-    if generated is not None:
-        briefing_window(generated)
+    if "generated_at" in payload:
+        supplied = bounded_string(payload["generated_at"], required=True, maximum=128)
+        generated, _ = briefing_window(supplied)
+    else:
+        generated = datetime.now(timezone.utc)
+    payload = {**payload, "generated_at": generated.isoformat()}
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
