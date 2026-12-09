@@ -18,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from cg_signal.article_policy import article_is_publishable  # noqa: E402
+from mobile.catalog_records import write_catalog_records  # noqa: E402
 from cg_signal.thumbnails import (  # noqa: E402
     canonical_thumbnail_reference,
     read_verified_thumbnail,
@@ -26,6 +27,8 @@ from cg_signal.thumbnails import (  # noqa: E402
 SITE_DIR = Path(__file__).resolve().parent / "site"
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "dist"
 MOBILE_HISTORY_DAYS = 100
+BRIEFING_WINDOW = timedelta(hours=72)
+BRIEFING_EXCERPT_LENGTH = 200
 MAX_MOBILE_ARTICLES = 1500
 MAX_MOBILE_SOURCES = 300
 MAX_MOBILE_UNAVAILABLE_SOURCES = 300
@@ -307,6 +310,41 @@ def parsed_datetime(value: Any) -> datetime | None:
         return None
 
 
+def briefing_window(timestamp: Any) -> tuple[datetime, datetime]:
+    generated = parsed_datetime(timestamp)
+    if generated is None:
+        raise ValueError("The briefing needs a valid feed timestamp.")
+    try:
+        generated = generated.astimezone(timezone.utc)
+        return generated, generated - BRIEFING_WINDOW
+    except OverflowError as exc:
+        raise ValueError("The briefing needs a valid feed timestamp.") from exc
+
+
+def briefing_snapshot(public_feed: dict[str, Any]) -> dict[str, Any]:
+    """Project the final public feed into the morning task's publication window."""
+    generated, window_start = briefing_window(public_feed["generated_at"])
+    recent = []
+    for article in public_feed["articles"]:
+        published = parsed_datetime(article["published_at"])
+        if published is not None and window_start <= published <= generated:
+            recent.append((published, {
+                **allow_fields(article, ("id", "title", "url", "source", "published_at")),
+                "excerpt": article["summary"][:BRIEFING_EXCERPT_LENGTH],
+                "related": [allow_fields(item, RELATED_FIELDS) for item in article["related"]],
+            }))
+    recent.sort(key=lambda item: item[0], reverse=True)
+    return {
+        "schema_version": 1,
+        "generated_at": public_feed["generated_at"],
+        "window_start": window_start.isoformat(),
+        "feed_article_count": len(public_feed["articles"]),
+        "article_count": len(recent),
+        "unavailable_sources": public_feed["unavailable_sources"],
+        "articles": [article for _, article in recent],
+    }
+
+
 def article_urls(article: dict[str, Any]) -> set[str]:
     urls = {article.get("url", "")}
     urls.update(
@@ -510,6 +548,12 @@ def build_site(
     thumbnail_root: Path | None = None,
     thumbnail_anchor: Path | None = None,
 ) -> Path:
+    if "generated_at" in payload:
+        supplied = bounded_string(payload["generated_at"], required=True, maximum=128)
+        generated, _ = briefing_window(supplied)
+    else:
+        generated = datetime.now(timezone.utc)
+    payload = {**payload, "generated_at": generated.isoformat()}
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
@@ -523,8 +567,13 @@ def build_site(
         thumbnail_root,
         thumbnail_anchor=thumbnail_anchor,
     )
+    write_catalog_records(output, final_payload)
     (output / "feed.json").write_text(
         json.dumps(final_payload, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    (output / "briefing.json").write_text(
+        json.dumps(briefing_snapshot(final_payload), ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
     return output
