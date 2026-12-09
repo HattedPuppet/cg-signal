@@ -15,7 +15,6 @@ import unicodedata
 
 from cg_signal.qwen_shadow import MODEL, unique_object
 from cg_signal.signal_pilot import BUSINESS, NEWS, RESEARCH, TOOLS, TUTORIALS, UNKNOWN
-from mobile.catalog_records import write_catalog_records
 
 STORY_LANES = {TOOLS: "Tech & Development", TUTORIALS: "Tech & Development", RESEARCH: "Tech & Development",
                NEWS: "Industry", BUSINESS: "Business"}
@@ -202,8 +201,9 @@ def write_cache(path: Path, cache: dict) -> None:
 
 
 def create_release(source: Path, target: Path, feed: dict) -> None:
-    shutil.copytree(source, target, ignore=shutil.ignore_patterns("catalog-records"))
-    write_catalog_records(target, feed)
+    # Preserve the existing lookup records byte for byte. Rebuilding them with longer
+    # lane labels could push near-limit records over the bookmark API size limit.
+    shutil.copytree(source, target)
     (target / "feed.json").write_text(json.dumps(feed, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 

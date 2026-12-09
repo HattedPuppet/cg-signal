@@ -74,7 +74,7 @@ class AiCategoriesTests(unittest.TestCase):
         self.assertEqual(sum("story_type" in article for article in labels["articles"]), 24)
         self.assertEqual(ai.classify(original, {}, lambda *_args, **_kwargs: {"success": False}), original)
 
-    def test_release_copy_updates_bookmark_projection_but_preserves_baseline(self):
+    def test_release_copy_keeps_bookmark_records_byte_identical(self):
         original = feed(story(1))
         row = {**story(1), "lane": "Tech & Development", "story_type": ai.TOOLS}
         enriched = feed(row)
@@ -84,15 +84,16 @@ class AiCategoriesTests(unittest.TestCase):
             (source / "feed.json").write_text(json.dumps(original), encoding="utf-8")
             (source / "briefing.json").write_text('{"example":true}', encoding="utf-8")
             (source / "catalog-records").mkdir()
+            key = hashlib.sha256(b'["test","https://public.test/1"]').hexdigest()
+            # Keep even a record at the lookup size cap unchanged.
+            bookmark = b'{"payload":"' + b"a" * (32768 - len(b'{"payload":""}')) + b'"}'
+            (source / "catalog-records" / f"{key}.json").write_bytes(bookmark)
             output = Path(temp) / "publish"
             ai.create_release(source, output, enriched)
             self.assertEqual(json.loads((source / "feed.json").read_bytes()), original)
             self.assertEqual(json.loads((output / "feed.json").read_bytes()), enriched)
             self.assertEqual((output / "briefing.json").read_bytes(), (source / "briefing.json").read_bytes())
-            key = hashlib.sha256(b'["test","https://public.test/1"]').hexdigest()
-            record = json.loads((output / "catalog-records" / f"{key}.json").read_bytes())
-            self.assertEqual(record["lane"], row["lane"])
-            self.assertNotIn("story_type", record)
+            self.assertEqual((output / "catalog-records" / f"{key}.json").read_bytes(), bookmark)
 
     def test_inference_uses_only_cloudflare_public_text_and_does_not_follow_redirects(self):
         with patch.object(ai.http.client, "HTTPSConnection") as connect:
