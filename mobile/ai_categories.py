@@ -63,17 +63,17 @@ def cache_key(data: dict) -> str:
     return hashlib.sha256(material.encode("ascii")).hexdigest()
 
 
-def request_body(items: dict) -> bytes:
-    body = {"messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
+def request_body(items: dict, *, prompt: str = PROMPT) -> bytes:
+    body = {"messages": [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
             "temperature": 0, "max_tokens": 650, "reasoning_effort": "low",
             "chat_template_kwargs": {"enable_thinking": False}, "response_format": {"type": "json_object"}}
     return json.dumps(body, ensure_ascii=True).encode("ascii")
 
 
-def infer(account: str, token: str, items: dict, *, timeout: float) -> dict:
+def infer(account: str, token: str, items: dict, *, timeout: float, prompt: str = PROMPT) -> dict:
     connection = http.client.HTTPSConnection("api.cloudflare.com", timeout=timeout)
     try:
-        connection.request("POST", f"/client/v4/accounts/{account}/ai/run/{MODEL}", body=request_body(items),
+        connection.request("POST", f"/client/v4/accounts/{account}/ai/run/{MODEL}", body=request_body(items, prompt=prompt),
                            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         response = connection.getresponse()
         if response.status != 200:
@@ -214,6 +214,8 @@ def main() -> None:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--duplicate-cache", type=Path, help="enable conservative duplicate grouping in the release copy")
+    parser.add_argument("--skip-categories", action="store_true")
     args = parser.parse_args()
     account = os.environ.get("CG_SIGNAL_WORKERS_AI_ACCOUNT_ID", "")
     token = os.environ.get("CG_SIGNAL_WORKERS_AI_TOKEN", "")
@@ -223,14 +225,39 @@ def main() -> None:
         if args.output.resolve().is_relative_to(args.source.resolve()):
             raise ValueError("Publish copy must be separate from the baseline")
         baseline = read_json(args.source / "feed.json", MAX_FILE)
-        cache = load_cache(args.cache)
-        enriched = classify(baseline, cache, lambda items, timeout: infer(account, token, items, timeout=timeout))
-        write_cache(args.cache, cache)
+        def run(items, **options):
+            return infer(account, token, items, **options)
+        enriched = baseline
+        if args.duplicate_cache:
+            from mobile.ai_duplicates import group
+            try:
+                duplicate_cache = read_json(args.duplicate_cache, 400_000)
+            except (OSError, ValueError, RecursionError):
+                duplicate_cache = {}
+            if not isinstance(duplicate_cache, dict):
+                duplicate_cache = {}
+            # Classify the original title/excerpt before combining sources. Pass only
+            # grouping annotations back onto the separately classified projection.
+            grouped = group(baseline, duplicate_cache, run)
+            write_cache(args.duplicate_cache, duplicate_cache)
+        else:
+            grouped = baseline
+        if not args.skip_categories:
+            cache = load_cache(args.cache)
+            enriched = classify(baseline, cache, run)
+            write_cache(args.cache, cache)
+        pairs = grouped.get("ai_grouped_count", 0)
+        if pairs:
+            rows = []
+            for base, row, labeled in zip(baseline["articles"], grouped["articles"], enriched["articles"], strict=True):
+                updates = {key: value for key, value in row.items() if key not in base or base[key] != value}
+                rows.append({**labeled, **updates} if updates else labeled)
+            enriched = {**enriched, "articles": rows, "ai_grouped_count": pairs}
         n = sum("story_type" in row for row in enriched["articles"])
-        if not n:
-            parser.exit(2, "No validated AI categories; use the baseline release.\n")
+        if not n and not pairs:
+            parser.exit(2, "No validated AI categories or groups; use the baseline release.\n")
         create_release(args.source, args.output, enriched)
-        print(f"Published copy has {n} validated story types; the baseline history is unchanged.")
+        print(f"Published copy has {n} validated story types and {pairs} AI groups; baseline history is unchanged.")
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):
         parser.exit(2, "AI categories could not be prepared; use the baseline release.\n")
 
