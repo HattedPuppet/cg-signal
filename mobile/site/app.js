@@ -559,7 +559,7 @@ function receiveFeed(payload) {
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
   const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
   const hasNewStories = payload.articles.some(article => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
-    || (state.view === "latest" && selectMobileView(payload.articles.filter(articleIsPublishable), state, { privateSnapshot: privateSnapshotMode }).visible
+    || (state.view === "latest" && selectMobileView(payload.articles.filter(article => articleIsPublishable(article)), state, { privateSnapshot: privateSnapshotMode }).visible
       .some(article => !knownIds.has(article.id)));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;

@@ -571,6 +571,80 @@ test("mobile bounds a stalled refresh and coalesces overlapping checks", async (
   }
 });
 
+test("AI groups hide the secondary card from Latest but preserve its pin", async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const page = await context.newPage();
+    const url = fixtureUrls.mobile_url;
+    const payload = await (await page.request.get(`${url}feed.json`)).json();
+    const [lead, duplicate] = payload.articles;
+    lead.ai_group_lead = true;
+    lead.lane = "Tech & Development";
+    duplicate.lane = "Industry";
+    lead.sources = [lead, duplicate].map(row => ({ id: row.source_id, name: row.source }));
+    duplicate.ai_grouped_into = lead.id;
+    duplicate.summary = "Shared deliberate term. The secondary mentions a uniquely searchable nebula color.";
+    lead.summary = "Shared deliberate term.";
+    lead.software_tags = ["Blender"];
+    duplicate.software_tags = ["Houdini"];
+    duplicate.title += " nebula";
+    lead.related = [{ title: duplicate.title, url: duplicate.url, source: duplicate.source, source_id: duplicate.source_id, published_at: duplicate.published_at }];
+    await page.addInitScript(id => localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify([id])), duplicate.id);
+    await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await page.goto(url);
+    const cards = page.locator(".story-card:not(.skeleton)");
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toContainText(lead.title);
+    await expect(page.locator('[data-category="Houdini"] strong').first()).toHaveText("1");
+    await expect(page.locator('[data-lane="Industry"] strong').first()).toHaveText("1");
+    const related = cards.first().getByText("Related coverage (1)", { exact: true });
+    await related.click();
+    await expect(cards.first().getByRole("link", { name: duplicate.title })).toHaveAttribute("href", duplicate.url);
+    await page.getByRole("searchbox").fill("deliberate -nebula");
+    await expect(cards.first().getByRole("heading")).toHaveText(lead.title);
+    await page.getByRole("searchbox").fill("");
+    await page.locator(`[data-source-option="${duplicate.source_id}"]`).evaluate(button => button.click());
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await page.locator('[data-source-option="All"]').evaluate(button => button.click());
+    await page.getByRole("searchbox").fill("nebula");
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await expect(page.locator('[data-source-option="All"] strong')).toHaveText("1");
+    await page.getByRole("searchbox").fill("deliberate");
+    await expect(cards.first().getByRole("heading")).toHaveText(lead.title);
+    const category = page.locator('[data-category="Houdini"]').first();
+    await expect(category).toHaveCount(1);
+    await category.evaluate(button => button.click());
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await category.evaluate(button => button.click());
+    await page.getByRole("searchbox").fill("");
+    await page.getByRole("button", { name: /Pinned/ }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await page.getByRole("button", { name: /Latest/ }).click();
+    payload.articles.push({ ...duplicate, id: "new-hidden-secondary" });
+    payload.articles[0].title = "Updated grouped lead";
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(cards.first().getByRole("heading")).toHaveText("Updated grouped lead");
+    payload.articles.pop();
+    await category.evaluate(button => button.click());
+    payload.articles[1] = { ...duplicate, id: "new-visible-secondary" };
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(page.locator("#new-stories")).toBeVisible();
+    await page.locator("#new-stories").click();
+    await category.evaluate(button => button.click());
+    await page.evaluate(id => localStorage.setItem("cg-signal-mobile:disabled-sources", JSON.stringify([id])), duplicate.source_id);
+    await page.reload();
+    await expect(cards.first().getByRole("heading")).toHaveText(lead.title);
+    await expect(cards.first().locator(".story-related")).toHaveCount(0);
+    await page.evaluate(id => localStorage.setItem("cg-signal-mobile:disabled-sources", JSON.stringify([id])), lead.source_id);
+    await page.reload();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
+    await expect(page.locator("#new-stories")).toBeHidden();
+  } finally { await context.close(); }
+});
+
 test("mobile periodically checks the feed while it remains visible", async ({ browser }) => {
   const context = await browser.newContext({ ...PIXEL_7, serviceWorkers: "block" });
   const page = await context.newPage();
