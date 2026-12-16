@@ -123,7 +123,16 @@ export function articleTopics(article = {}) {
   return tags.length ? tags : ["Other production"];
 }
 
+// AI coverage has a separate searchable row for each publisher. Do not
+// let its display-only links alter positive or negative search matches.
+export function displayedCoverage(article, disabledSources) {
+  if (!article.ai_group_lead || !disabledSources.size) return article;
+  const related = (article.related || []).filter(item => !disabledSources.has(item.source_id));
+  return related.length ? article : { ...article, related, source_count: 1 };
+}
+
 export function articleSourceIds(article = {}) {
+  if (article.ai_group_lead) return new Set([article.source_id]);
   const ids = new Set((article.sources || []).map((source) => source?.id).filter(Boolean));
   if (article.source_id) ids.add(article.source_id);
   return ids;
@@ -186,7 +195,7 @@ export function searchableArticleText(article = {}) {
     ...(article.software_tags || []),
     ...(article.topic_tags || []),
     ...(article.priority_reasons || []),
-    ...(article.related || []).map((item) => `${item?.source || ""} ${item?.title || ""}`),
+    ...(article.ai_group_lead ? [] : article.related || []).map((item) => `${item?.source || ""} ${item?.title || ""}`),
   ].filter(Boolean).join(" ").toLocaleLowerCase();
 }
 
@@ -200,7 +209,7 @@ export function matchesSearchToken(article, token, { isStatus } = {}) {
   }
   if (token.field === "source") {
     const sourceText = [
-      ...(article.sources || []).map((source) => `${source?.id || ""} ${source?.name || ""}`),
+      ...(article.ai_group_lead ? [] : article.sources || []).map((source) => `${source?.id || ""} ${source?.name || ""}`),
       article.source_id,
       article.source,
     ].filter(Boolean).join(" ").toLocaleLowerCase();

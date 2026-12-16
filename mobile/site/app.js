@@ -5,6 +5,7 @@ import {
   SOFTWARE_GROUP_COLORS,
   articleCategories,
   articleIsPublishable,
+  displayedCoverage,
   articleSourceIds,
   articleWithinPublicationWindow,
   matchesSearch as matchesSearchQuery,
@@ -309,7 +310,7 @@ function renderCategories() {
 }
 
 function sourceContext() {
-  const articles = matchingCards(state.articles, (article) => {
+  const matches = state.articles.filter((article) => {
     if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
     if (!articleHasEnabledSource(article)) return false;
     if (state.lane !== "All" && article.lane !== state.lane) return false;
@@ -317,10 +318,15 @@ function sourceContext() {
     return state.category === "All" || articleCategories(article).includes(state.category);
   });
   const counts = new Map();
-  articles.forEach((article) => {
-    articleSourceIds(article).forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
-  });
-  return { articles, counts };
+  const buckets = new Map();
+  for (const article of matches) {
+    for (const id of articleSourceIds(article)) {
+      if (!buckets.has(id)) buckets.set(id, []);
+      buckets.get(id).push(article);
+    }
+  }
+  for (const [id, rows] of buckets) counts.set(id, matchingCards(rows, () => true).length);
+  return { articles: matchingCards(matches, () => true), counts };
 }
 
 function renderSourceButtons() {
@@ -444,7 +450,7 @@ function render(options = {}) {
   const focusAttribute = ["data-pin-id", "data-category", "data-source-option", "data-toggle-source"]
     .find((attribute) => focused?.hasAttribute(attribute));
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
-  const articles = visibleArticles();
+  const articles = visibleArticles().map(article => displayedCoverage(article, state.disabledSources));
   const pinned = state.articles.filter((article) => articleHasEnabledSource(article) && state.pinned.has(article.id)).length;
   syncControlValues();
   renderCategories();
@@ -567,7 +573,9 @@ function receiveFeed(payload) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
   const knownIds = new Set(state.articles.map((article) => article.id));
-  const hasNewStories = payload.articles.some((article) => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id));
+  const hasNewStories = payload.articles.some(article => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
+    || (state.view === "latest" && matchingCards(payload.articles, article => articleIsPublishable(article) && matchesBaseCriteria(article) && matchesCategory(article))
+      .some(article => !knownIds.has(article.id)));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);

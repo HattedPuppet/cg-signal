@@ -94,7 +94,7 @@ def combine(lead: dict, other: dict) -> dict:
     for row in (lead, other):
         by_source.setdefault(row["source_id"], {"id": row["source_id"], "name": row["source"], "accent": row.get("accent", "")})
     return {**lead, "ai_group_lead": True, "sources": list(by_source.values()), "source_count": len(by_source), "cluster_size": 2,
-            "related": [{key: other[key] for key in ("title", "url", "source", "published_at")}]}
+            "related": [{key: other[key] for key in ("title", "url", "source", "source_id", "published_at")}]}
 
 
 def exact_reposts(rows: list[dict]) -> list[tuple[int, int]]:
