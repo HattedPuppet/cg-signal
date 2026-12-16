@@ -555,9 +555,14 @@ function storeFeed(payload) {
   }
 }
 
-function receiveFeed(payload) {
+function receiveFeed(payload, bookmarkRevision) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
+  const syncPins = privateCatalogMode && !privateSnapshotMode
+    && bookmarkRevision === pinMutationRevision && !pendingPins.size;
+  if (syncPins) {
+    state.pinned = new Set(payload.articles.filter(article => article.saved === true).map(article => article.id));
+  }
   const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
   const hasNewStories = payload.articles.some(article => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
     || (state.view === "latest" && selectMobileView(payload.articles.filter(article => articleIsPublishable(article)), state, { privateSnapshot: privateSnapshotMode }).visible
@@ -565,7 +570,9 @@ function receiveFeed(payload) {
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);
-    renderNewStoriesBanner();
+    // Stage stories, not cross-device changes to the displayed pin controls.
+    if (syncPins) render();
+    else renderNewStoriesBanner();
   } else {
     state.pendingPayload = null;
     applyFeed(payload, { store: true });
@@ -648,11 +655,8 @@ async function fetchFeed() {
     if (sessionRevision !== privateSessionRevision) return;
     if (!feedPayloadIsCompatible(payload)) throw new Error("The hosted feed uses incompatible article labels.");
     if (privateSnapshotMode && response.headers.get("X-CG-Signal-Snapshot") !== "1") throw new Error("Snapshot unavailable.");
-    if (privateCatalogMode && !privateSnapshotMode && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
-      state.pinned = new Set(payload.articles.filter(article => article.saved === true).map(article => article.id));
-    }
     const position = initialPosition || feedList.capturePosition();
-    receiveFeed(payload);
+    receiveFeed(payload, bookmarkRevision);
     const offline = !navigator.onLine || response.headers.get("X-CG-Signal-Offline") === "1";
     updateConnection(!offline, offline);
     renderFeedNotice({ offline });

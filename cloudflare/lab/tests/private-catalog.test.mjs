@@ -543,6 +543,19 @@ test("private mobile reader has the original controls and synchronizes saves wit
       pinned: localStorage.getItem("cg-signal-mobile:pinned"), reading: sessionStorage.getItem("cg-signal-mobile:reading-session"),
       workers: (await navigator.serviceWorker.getRegistrations()).length }));
     assert.deepEqual(storage, { articles: null, pinned: null, reading: null, workers: 0 });
+    await page.getByRole("button", { name: /Latest/ }).click();
+    await page.route("**/feed.json", async route => {
+      const current = await (await route.fetch()).json();
+      const articles = current.articles.map(row => ({ ...row, saved: false }));
+      articles.unshift({ ...articles[0], id: "incoming", title: "Incoming story", url: "https://catalog.example.test/incoming" });
+      await route.fulfill({ json: { ...current, articles } });
+    });
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(page.locator("#new-stories")).toBeVisible();
+    await expect(cards).toHaveCount(2);
+    await expect(page.locator("#pinned-total")).toHaveText("0");
+    await expect(cards.filter({ hasText: "Houdini の背景制作" }).getByRole("button", { name: /^Pin / })).toBeEnabled();
+    await page.unroute("**/feed.json");
     signedIn = false;
     await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(page.getByRole("link", { name: /Sign in again/ })).toBeVisible();
@@ -820,9 +833,13 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     const aliasButtons = latestPhoneCards.locator(".pin-button");
     await expect(aliasButtons.first()).toBeVisible();
     await expect(latestPhoneCards.locator('.pin-button[aria-pressed="true"]')).toHaveCount(2);
+    // The fixture also includes one archived bookmark outside Latest.
+    await expect(latestPhone.locator("#pinned-total")).toHaveText("2");
     await aliasButtons.first().click();
     await expect(latestPhoneCards.locator('.pin-button[aria-pressed="false"]')).toHaveCount(2);
+    await expect(latestPhone.locator("#pinned-total")).toHaveText("1");
     await aliasButtons.last().click();
+    await expect(latestPhone.locator("#pinned-total")).toHaveText("2");
     await expect(latestPhoneCards.locator('.pin-button[aria-pressed="true"]')).toHaveCount(2);
     await latestPhone.close();
     const savedCount = await desktop.locator("#saved-count").textContent();
