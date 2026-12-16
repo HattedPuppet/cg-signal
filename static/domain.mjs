@@ -126,9 +126,17 @@ export function articleTopics(article = {}) {
 // AI coverage has a separate searchable row for each publisher. Do not
 // let its display-only links alter positive or negative search matches.
 export function displayedCoverage(article, disabledSources) {
-  if (!article.ai_group_lead || !disabledSources.size) return article;
-  const related = (article.related || []).filter(item => !disabledSources.has(item.source_id));
-  return related.length ? article : { ...article, related, source_count: 1 };
+  if (!disabledSources.size || !article.related?.length) return article;
+  // Older deterministic clusters can lack a source_id. Only show a link
+  // when its publisher is unambiguously enabled.
+  const related = article.related.filter(item => {
+    if (item.source_id) return !disabledSources.has(item.source_id);
+    const publishers = (article.sources || []).filter(source => source.name === item.source);
+    return publishers.length === 1 && !disabledSources.has(publishers[0].id);
+  });
+  if (related.length === article.related.length) return article;
+  const enabled = [...articleSourceIds(article)].filter(id => !disabledSources.has(id));
+  return { ...article, related, source_count: enabled.length };
 }
 
 export function articleSourceIds(article = {}) {
@@ -342,6 +350,9 @@ function validRelatedArticle(related) {
 
 function validArticle(article) {
   if (!article || typeof article !== "object" || Array.isArray(article)) return false;
+  if (article.ai_group_lead !== undefined && typeof article.ai_group_lead !== "boolean") return false;
+  if (article.ai_grouped_into !== undefined && (!nonEmptyString(article.ai_grouped_into)
+    || article.ai_grouped_into === article.id || article.ai_group_lead)) return false;
   const requiredStrings = [
     "id", "title", "published_at", "source", "source_id", "lane", "software_group",
   ];
