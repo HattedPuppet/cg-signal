@@ -797,18 +797,29 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     const [firstRow, secondRow] = baseline.articles;
     const groupedPhoneFeed = { ...baseline, articles: [firstRow, secondRow,
       { ...secondRow, id: "new-hidden-secondary", ai_grouped_into: firstRow.id }] };
-    groupedPhoneFeed.articles[0] = { ...firstRow, title: "Updated grouped private lead" };
+    const groupedLead = { ...firstRow, ai_group_lead: true, cloud_bookmarkable: false, lane: "Tech & Development",
+      related: [{ title: secondRow.title, url: secondRow.url, source: secondRow.source,
+        source_id: secondRow.source_id, published_at: secondRow.published_at }] };
+    groupedPhoneFeed.articles[0] = { ...groupedLead, title: "Updated grouped private lead" };
     await latestPhone.route("**/feed.json", route => route.fulfill({ headers: { "X-CG-Signal-Snapshot": "1" }, json: groupedPhoneFeed }));
     await latestPhone.getByRole("button", { name: "Check for updates" }).click();
     await expect(latestPhoneCards.first().getByRole("heading")).toHaveText("Updated grouped private lead");
     await expect(latestPhoneCards).toHaveCount(2);
     await expect(latestPhone.locator("#new-stories")).toBeHidden();
+    await expect(latestPhoneCards.first().locator(".pin-button")).toBeDisabled();
+    await expect(latestPhoneCards.last().locator(".pin-button")).toBeEnabled();
     await latestPhone.close();
-    const grouped = { ...baseline, articles: baseline.articles.map((article, index) => index
-      ? { ...article, ai_grouped_into: baseline.articles[0].id } : article) };
+    const grouped = { ...baseline, articles: [groupedLead,
+      { ...secondRow, lane: "Industry", ai_grouped_into: firstRow.id, cloud_bookmarkable: false }] };
     await desktop.route("**/feed.json", route => route.fulfill({ headers: { "X-CG-Signal-Snapshot": "1" }, json: grouped }));
     await desktop.getByRole("button", { name: "Check for a newer snapshot" }).click();
     await expect(desktopStories).toHaveCount(1);
+    await expect(desktopStories.locator(".save-button")).toBeDisabled();
+    await desktop.locator('[data-lane="Industry"]').click();
+    await expect(desktopStories).toHaveCount(1);
+    await expect(desktopStories).toContainText(secondRow.title);
+    await expect(desktopStories.locator(".save-button")).toBeEnabled();
+    await desktop.locator('[data-lane="All"]').click();
     await ensureSidebar();
     await desktop.getByRole("button", { name: /^Learning library/ }).click();
     await expect(second.getByRole("button", { name: "Remove from saved" })).toBeEnabled();

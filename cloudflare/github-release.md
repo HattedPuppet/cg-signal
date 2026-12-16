@@ -1,6 +1,6 @@
 # GitHub collector → private Cloudflare readers
 
-GitHub Actions still collects RSS and publishes the sanitized feed to GitHub Pages. The private Cloudflare Worker reads that release on demand, after checking the existing Cloudflare Access reader token. It streams the feed, briefing and thumbnails from a fixed GitHub Pages path without forwarding cookies or Access assertions. It does not parse RSS, deploy on every collection, or run scheduled D1 imports. GitHub Actions has no Cloudflare secrets.
+GitHub Actions still collects RSS and publishes the sanitized feed to GitHub Pages. The private Cloudflare Worker reads that release on demand, after checking the existing Cloudflare Access reader token. It streams the feed, briefing and thumbnails from a fixed GitHub Pages path without forwarding cookies or Access assertions. It does not parse RSS, deploy on every collection, or run scheduled D1 imports. Publishing the feed requires no Cloudflare deployment credentials. Optional AI enrichment uses a scoped Workers AI token.
 
 - Phone: https://cg-signal-catalog-staging.hattedpuppet.workers.dev/
 - Desktop: https://cg-signal-catalog-staging.hattedpuppet.workers.dev/desktop

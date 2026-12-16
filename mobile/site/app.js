@@ -108,7 +108,8 @@ const pendingPins = new Set();
 const snapshotSaved = new Map();
 let snapshotSavesLoaded = false;
 const snapshotKey = article => JSON.stringify([article.source_id, article.url]);
-const privatePinDisabled = id => state.savedUnavailable || (privateSnapshotMode && !snapshotSavesLoaded) || pendingPins.has(id);
+const privatePinDisabled = article => state.savedUnavailable || (privateSnapshotMode && !snapshotSavesLoaded)
+  || pendingPins.has(article.id) || (!state.pinned.has(article.id) && article.cloud_bookmarkable === false);
 // The feed's article anchor owns reload/back restoration, not a stale pixel
 // offset restored by the browser while cached and live snapshots are applied.
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -353,7 +354,7 @@ function storyMarkup(article) {
         ${article.summary ? `<p>${escapeHtml(trimSummary(article.summary))}</p>` : ""}
         ${reasons.length ? `<div class="reason-list">${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}</div>` : ""}
         ${related}
-        <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}"${privateCatalogMode && (privatePinDisabled(article.id) || (!pinned && article.cloud_bookmarkable === false)) ? " disabled" : ""}>${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
+        <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}"${privateCatalogMode && privatePinDisabled(article) ? " disabled" : ""}>${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
       </div>
     </article>`;
 }
@@ -362,7 +363,7 @@ function updateStoryCard(card, article) {
   const pinned = state.pinned.has(article.id);
   const button = card.querySelector("[data-pin-id]");
   button.classList.toggle("is-pinned", pinned);
-  if (privateCatalogMode) button.disabled = privatePinDisabled(article.id);
+  if (privateCatalogMode) button.disabled = privatePinDisabled(article);
   button.setAttribute("aria-pressed", String(pinned));
   button.setAttribute("aria-label", `${pinned ? "Unpin" : "Pin"} ${article.title}`);
   button.textContent = pinned ? "★" : "☆";
@@ -771,7 +772,7 @@ function clearPrivateView({ signIn = false } = {}) {
 
 async function updatePrivatePin(id, button) {
   const article = state.articles.find(candidate => candidate.id === id);
-  if (!article || privatePinDisabled(id)) return;
+  if (!article || privatePinDisabled(article)) return;
   const revision = privateSessionRevision;
   const saved = !state.pinned.has(id);
   pinMutationRevision++;
@@ -799,7 +800,7 @@ async function updatePrivatePin(id, button) {
     if (revision === privateSessionRevision) {
       pinMutationRevision++;
       pendingPins.delete(id);
-      button.disabled = false;
+      button.disabled = privatePinDisabled(article);
       render();
     }
   }

@@ -11,6 +11,8 @@ import {
   articleCategories as articleSoftwareCategories,
   articleTopics,
   facetCounts,
+  articleSourceIds,
+  displayedCoverage,
   compileSearch,
   articleWithinPublicationWindow,
   availablePublicationWindow,
@@ -333,7 +335,7 @@ function userStateReady() {
 function renderUserStateControls() {
   const unavailable = !userStateMutationAllowed();
   document.querySelectorAll("[data-save-id], [data-source-action]").forEach((control) => {
-    const disabled = unavailable || cloudBookmarksPending.has(control.dataset.cloudBookmark);
+    const disabled = unavailable || control.hasAttribute("data-save-unavailable") || cloudBookmarksPending.has(control.dataset.cloudBookmark);
     control.disabled = disabled;
     control.setAttribute("aria-disabled", String(disabled));
   });
@@ -442,6 +444,7 @@ function articleMonthLabel(article) {
 }
 
 function matchesSource(article) {
+  if (cloudMode && article.ai_group_lead) return state.activeSources.has(article.source_id) && !state.mutedSources.has(article.source_id);
   return article.sources.some(
     (source) => state.activeSources.has(source.id) && !state.mutedSources.has(source.id),
   );
@@ -548,12 +551,27 @@ async function loadHistory({ append = false } = {}) {
   }
 }
 
+function groupedCards(rows) {
+  if (!cloudMode) return rows;
+  const ids = new Set(rows.map(row => row.id));
+  return rows.filter(row => !row.ai_grouped_into || !ids.has(row.ai_grouped_into));
+}
+
+function groupedFacets(rows, values) {
+  if (!cloudMode) return facetCounts(rows, values);
+  const groups = new Map();
+  for (const row of rows) {
+    const id = row.ai_grouped_into || row.id;
+    if (!groups.has(id)) groups.set(id, new Set());
+    for (const value of values(row)) groups.get(id).add(value);
+  }
+  return facetCounts([...groups.values()], names => names);
+}
+
 function filteredArticles(pool) {
   if (state.view === "all") {
     const matching = applyFacetFilters(pool);
-    if (!cloudMode || !state.search.trim()) return matching;
-    const leads = new Set(matching.map(article => article.id));
-    return matching.filter(article => !article.ai_grouped_into || !leads.has(article.ai_grouped_into));
+    return groupedCards(matching).map(article => cloudMode ? displayedCoverage(article, state.mutedSources) : article);
   }
   if (state.view === "saved") return state.historyArticles.filter(article => state.saved.has(article.id));
   return state.historyArticles;
@@ -649,7 +667,7 @@ function storyCard(article) {
         <div class="story-footer">
           <div class="source-stack">${sourceStack(article)}<span class="coverage-label">${coverage}</span></div>
           <div class="card-actions">
-            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}"${cloudMode ? ` data-cloud-bookmark="${escapeHtml(cloudBookmark)}"` : ""} aria-label="${cannotBookmark ? "Bookmark not available for this story" : saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
+            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}"${cannotBookmark ? " data-save-unavailable" : ""}${cloudMode ? ` data-cloud-bookmark="${escapeHtml(cloudBookmark)}"` : ""} aria-label="${cannotBookmark ? "Bookmark not available for this story" : saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
             ${sourcePreferenceMenu(article)}
           </div>
         </div>
@@ -763,7 +781,7 @@ function renderFacetFilters(pool) {
     persistFilterSet(storageKeys.topics, state.topics);
   }
 
-  const softwareCounts = facetCounts(pool, articleSoftwareCategories);
+  const softwareCounts = groupedFacets(pool, articleSoftwareCategories);
   SOFTWARE_GROUP_ORDER.forEach((category) => {
     if (!softwareCounts.has(category)) softwareCounts.set(category, 0);
   });
@@ -771,7 +789,7 @@ function renderFacetFilters(pool) {
     elements.softwareFilters,
     "software",
     "All categories",
-    pool.length,
+    groupedCards(pool).length,
     orderedFacetCategories(softwareCounts, state.software, SOFTWARE_GROUP_ORDER),
     softwareCounts,
     state.software,
@@ -780,12 +798,12 @@ function renderFacetFilters(pool) {
   if (!showTopics) return;
 
   const topicPool = pool.filter(matchesSoftware);
-  const topicCounts = facetCounts(topicPool, articleTopics);
+  const topicCounts = groupedFacets(topicPool, articleTopics);
   renderFacetButtons(
     elements.topicFilters,
     "topic",
     "All techniques",
-    topicPool.length,
+    groupedCards(topicPool).length,
     orderedFacetCategories(topicCounts, state.topics, TOPIC_ORDER),
     topicCounts,
     state.topics,
@@ -831,8 +849,7 @@ function render() {
     }
     renderSources(sources);
   }
-  const inWindow = state.articles.filter(article =>
-    (!cloudMode || !article.ai_grouped_into || (state.view === "all" && state.search.trim())) && articleWithinTimeWindow(article));
+  const inWindow = state.articles.filter(article => articleWithinTimeWindow(article));
   const pool = state.view === "all" ? latestPool(inWindow) : [];
   if (elements.cloudHistoryScope) elements.cloudHistoryScope.hidden = state.view !== "history";
   renderFacetFilters(pool);
@@ -875,7 +892,7 @@ function render() {
   elements.visibleCount.textContent = `${resultCount} ${resultCount === 1 ? "story" : "stories"}`;
   elements.newSince.textContent = state.sessionCutoff && newCount ? `${newCount} new` : "";
   elements.newSince.hidden = !(state.sessionCutoff && newCount);
-  const latestCount = inWindow.length;
+  const latestCount = groupedCards(inWindow).length;
   elements.allCount.textContent = latestCount;
   elements.savedCount.textContent = state.saved.size;
   elements.historyCount.textContent = state.payload.history_count ?? state.historyTotal ?? "—";
@@ -895,7 +912,7 @@ function render() {
     const active = lane === state.lane;
     const count = lane === "All"
       ? latestCount
-      : inWindow.filter((article) => (article.lane || "Tech & Development") === lane).length;
+      : groupedCards(inWindow.filter(article => (article.lane || "Tech & Development") === lane)).length;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
     button.querySelector("strong").textContent = count;
@@ -910,11 +927,7 @@ function render() {
 }
 
 function renderSources(sources) {
-  const counts = new Map();
-  for (const article of state.articles) {
-    if ((cloudMode && article.ai_grouped_into) || !articleWithinTimeWindow(article)) continue;
-    for (const id of new Set(article.sources.map(source => source.id))) counts.set(id, (counts.get(id) || 0) + 1);
-  }
+  const counts = groupedFacets(state.articles.filter(article => articleWithinTimeWindow(article)), articleSourceIds);
   elements.sourceFilters.innerHTML = sources
     .filter(source => !cloudMode || !source.archived || usesHistoryView())
     .map((source) => {
@@ -1654,6 +1667,7 @@ function toggleCloudBookmark(id) {
   const key = cloudBookmarkKey(article);
   if (cloudBookmarksPending.has(key)) return;
   const saved = !state.saved.has(id);
+  if (saved && article.cloud_bookmarkable === false) return;
   const write = (async () => {
     try {
       await (await cloudApi).writeBookmark(article, saved);
