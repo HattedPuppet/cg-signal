@@ -400,7 +400,18 @@ export function feedPayloadIsStructurallyCompatible(payload) {
   for (const field of ["unique_count", "duplicates_collapsed", "carried_forward_count"]) {
     if (payload[field] !== undefined && !finiteNumber(payload[field])) return false;
   }
-  return payload.articles.every(validArticle);
+  if (!payload.articles.every(validArticle)) return false;
+  if (!payload.articles.some(article => article.ai_grouped_into || article.ai_group_lead)) return true;
+  const byId = new Map(payload.articles.map(article => [article.id, article]));
+  if (byId.size !== payload.articles.length) return false;
+  // Suppress a secondary only if a real, non-secondary lead links to it.
+  // This rules out cycles, chains and accidental references to unrelated cards.
+  return payload.articles.every(article => {
+    if (!article.ai_grouped_into) return true;
+    const lead = byId.get(article.ai_grouped_into);
+    return Boolean(lead?.ai_group_lead && lead.related?.some(item =>
+      item.url === article.url && item.source_id === article.source_id));
+  });
 }
 
 export { validArticle as articleIsRenderSafe };
