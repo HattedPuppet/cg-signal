@@ -5,6 +5,7 @@ import {
   SOFTWARE_GROUP_COLORS,
   articleCategories,
   articleIsPublishable,
+  displayedCoverage,
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
@@ -333,7 +334,7 @@ function storyMarkup(article) {
     .filter((reason) => reason !== category)
     .slice(0, 2);
   const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
-  const relatedLinks = privateSnapshotMode ? (article.related || []).filter(item => safeUrl(item.url) !== "#") : [];
+  const relatedLinks = (article.related || []).filter(item => safeUrl(item.url) !== "#");
   const related = relatedLinks.length ? `<details class="story-related"><summary>Related coverage (${relatedLinks.length})</summary><ul>${relatedLinks.map(item =>
     `<li><a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a> <span>· ${escapeHtml(item.source)}</span></li>`).join("")}</ul></details>` : "";
   return `
@@ -414,7 +415,7 @@ function render(options = {}) {
     .find((attribute) => focused?.hasAttribute(attribute));
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
   const view = selectMobileView(state.articles, state, { privateSnapshot: privateSnapshotMode });
-  const articles = view.visible;
+  const articles = view.visible.map(article => displayedCoverage(article, state.disabledSources));
   syncControlValues();
   renderCategories(view.categories, view.categoryTotal);
   renderSourceButtons(view.sources, view.sourceTotal);
@@ -557,7 +558,9 @@ function receiveFeed(payload) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
   const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
-  const hasNewStories = payload.articles.some((article) => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id));
+  const hasNewStories = payload.articles.some(article => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
+    || (state.view === "latest" && selectMobileView(payload.articles.filter(articleIsPublishable), state, { privateSnapshot: privateSnapshotMode }).visible
+      .some(article => !knownIds.has(article.id)));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);
