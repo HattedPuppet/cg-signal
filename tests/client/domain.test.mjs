@@ -146,6 +146,21 @@ test("disabled publishers are hidden in deterministic and AI coverage", () => {
   }
 });
 
+test("group pointers require an unambiguous lead with matching coverage", () => {
+  const check = (...articles) => feedPayloadIsStructurallyCompatible({
+    feed_schema_version: 2, generated_at: "2026-08-05T12:00:00Z", sources: [], articles,
+  });
+  const secondary = { ...article, id: "b", ai_grouped_into: "a" };
+  const lead = { ...article, id: "a", url: "https://example.com/lead", ai_group_lead: true, related: [article] };
+  assert.equal(check(secondary, lead), true);
+  assert.equal(check(secondary), false);
+  assert.equal(check(secondary, { ...lead, ai_group_lead: false }), false);
+  assert.equal(check(secondary, { ...article, id: "a", ai_grouped_into: "b" }), false);
+  assert.equal(check(secondary, { ...lead, related: [] }), false);
+  assert.equal(check(secondary, { ...lead, related: [{ ...article, source_id: "other" }] }), false);
+  assert.equal(check(secondary, lead, lead), false);
+});
+
 test("feed schema rejects malformed render fields and URLs", () => {
   const valid = {
     feed_schema_version: 2,
