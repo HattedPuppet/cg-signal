@@ -136,12 +136,14 @@ function configEnv(files: string[]): Record<string, string | undefined> {
 }
 
 function configuredPrivate(settings: PrivateSettings, otherDatabaseId?: string): PrivateSettings {
-  if ([localDatabaseId, cloudDatabaseId, otherDatabaseId].includes(settings.databaseId) ||
-      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(settings.databaseId) ||
+  const databaseId = settings.databaseId.toLowerCase();
+  const excluded = [localDatabaseId, localCollectorId, cloudDatabaseId, otherDatabaseId];
+  if (excluded.some(id => id?.toLowerCase() === databaseId) ||
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(databaseId) ||
       !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(settings.issuer) ||
       !settings.readerAudience || !settings.collectorAudience || settings.readerAudience === settings.collectorAudience ||
       !settings.ownerEmail || !settings.collectorClientId) {
     throw new Error("Private deployment requires its own D1 and both Access policies.");
   }
-  return settings;
+  return { ...settings, databaseId };
 }
