@@ -39,6 +39,11 @@ class AutomaticGroupingTests(unittest.TestCase):
     def test_hard_gate_rejects_version_mismatches_previews_tutorials_and_same_source(self):
         for other in [release(3, "Clip Studio Paint 5.3 has been released"),
                       release(3, "Clip Studio Paint 5.2 beta released"),
+                      release(3, "Clip Studio Paint 5.2 Beta2を公開"),
+                      release(3, "Clip Studio Paint 5.2 Preview3 released"),
+                      release(3, "Clip Studio Paint 5.2+build7 released"),
+                      release(3, "Vendor: Clip Studio Paint 5.2 released"),
+                      release(3, "別製品 Clip Studio Paint 5.2公開"),
                       release(3, "Clip Studio Paint 5.2-rc1 released"),
                       release(3, "Clip Studio Paint 5.2 RC1を公開"),
                       release(3, "Clip Studio Paint 5.2 リリース候補を公開"),

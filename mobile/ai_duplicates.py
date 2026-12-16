@@ -30,23 +30,26 @@ NOT_RELEASE = re.compile(
     r"tutorial|vs|versus|workshop|roadmap|hands-on|roundup)\b|(?<![a-z0-9])rc[ -]?\d*(?![a-z0-9])|"
     r"アルファ|ベータ|プレビュー|プレリリース|リリース候補|候補版|開発版|試験版|テスト版|チュートリアル|先行|作り方|メイキング|比較|まとめ"
 )
-PRODUCT_PREFIX = re.compile(r"(?<![a-z0-9])([a-z0-9]+(?:[ -]+[a-z0-9]+)*)[ \t\"'’」:：_-]*$")
+PRODUCT_PREFIX = re.compile(r"[a-z0-9]+(?:[ -]+[a-z0-9]+)*")
+PRERELEASE = re.compile(r"(?<![a-z])(?:beta|alpha|preview|nightly|rc|pre[ -]?release)(?:[ -]?\d+)?(?![a-z])")
 PRODUCT_NOISE = {"introduces", "announces", "available", "release", "releases", "released", "latest", "update", "updates", "official", "features", "rendering", "graphics", "software", "developer", "workflow", "support", "edition"}
 
 
 def release_signature(row: dict):
     # Use title evidence only for the hard gate, which also fences off roundups and previews.
     title = unicodedata.normalize("NFKC", row.get("title", "")).casefold()
-    if not RELEASE.search(title) or NOT_RELEASE.search(title) or VERSION_VARIANT.search(title):
+    if not RELEASE.search(title) or NOT_RELEASE.search(title) or VERSION_VARIANT.search(title) or PRERELEASE.search(title):
         return None
     versions = list(VERSIONS.finditer(title))
     if len(versions) != 1:
         return None
     match = versions[0]
-    prefix = PRODUCT_PREFIX.search(title[:match.start()])
-    if prefix is None:
+    # Inspect the WHOLE prefix. Never recover by taking a shared suffix
+    # after punctuation, non-ASCII product text, or an unsupported prefix.
+    prefix = title[:match.start()].strip(" \t\"'‘’“”「」『』")
+    if not PRODUCT_PREFIX.fullmatch(prefix) or re.match(r"\s*[-+._]", title[match.end():]):
         return None
-    product = " ".join(prefix[1].split())
+    product = " ".join(prefix.split())
     # Exact product phrase immediately before the version. Sharing generic words
     # elsewhere in two titles is not a product match.
     words = product.split()
