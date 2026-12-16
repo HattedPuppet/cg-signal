@@ -61,12 +61,13 @@ export function cloudDashboard(stopOnDenial) {
   }
 
   function combined(payload) {
-    const byKey = new Map(payload.articles.map(article => [key(article), article]));
+    const articles = [...payload.articles];
+    const current = new Set(articles.map(key));
     for (const [id, article] of confirmed) {
-      if (byKey.has(id) || !articleIsPublishable(article)) continue;
-      byKey.set(id, { ...article, sources: [{ id: article.source_id, name: article.source, accent: article.accent }], related: [] });
+      if (current.has(id) || !articleIsPublishable(article)) continue;
+      articles.push({ ...article, sources: [{ id: article.source_id, name: article.source, accent: article.accent }], related: [] });
     }
-    return [...byKey.values()];
+    return articles;
   }
 
   async function readState() {
@@ -80,7 +81,7 @@ export function cloudDashboard(stopOnDenial) {
 
   function summary(payload = feed) {
     if (ended || !payload) return { savedIds: [], savedCount: 0, sources: [], count: 0 };
-    const articles = combined(payload);
+    const articles = [...new Map(combined(payload).map(article => [key(article), article])).values()];
     const sources = new Map(payload.sources.map(source => [source.id, source]));
     for (const article of articles) {
       const source = sources.get(article.source_id);
@@ -123,13 +124,22 @@ export function cloudDashboard(stopOnDenial) {
       isStatus: (item, value) => value === "new" ? Date.parse(item.published_at) > cutoff
         : ["saved", "library"].includes(value) && (savedIds ? savedIds.has(item.id) : confirmed.has(key(item))),
     });
-    const filtered = articles.filter(article => {
+    const matching = articles.filter(article => {
       if (lane && lane !== "All" && article.lane !== lane) return false;
       if (sources.size && ![...articleSourceIds(article)].some(id => sources.has(id))) return false;
       return searchMatches(article);
     }).sort(order);
+    // A bookmark can have several titles or lanes. Pick its newest matching
+    // card only after applying every filter, but before paginating.
+    const seen = new Set();
+    const filtered = matching.filter(article => {
+      const id = key(article);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
     return json({ articles: filtered.slice(offset, offset + limit), total: filtered.length, has_more: filtered.length > offset + limit,
-      history_count: articles.length });
+      history_count: new Set(articles.map(key)).size });
   }
 
   return {

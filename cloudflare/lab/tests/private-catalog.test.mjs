@@ -809,7 +809,10 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await expect(latestPhoneCards.first().locator(".pin-button")).toBeDisabled();
     await expect(latestPhoneCards.last().locator(".pin-button")).toBeEnabled();
     await latestPhone.unroute("**/feed.json");
-    const aliases = [secondRow, { ...secondRow, id: "same-bookmark-different-id" }];
+    const aliases = [
+      { ...secondRow, title: "Rigging guide", lane: "Tech & Development" },
+      { ...secondRow, title: "Studio news", lane: "Industry", id: "same-bookmark-different-id" },
+    ];
     await latestPhone.route("**/feed.json", route => route.fulfill({
       headers: { "X-CG-Signal-Snapshot": "1" }, json: { ...baseline, articles: aliases },
     }));
@@ -831,6 +834,18 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     const removeAlias = desktopStories.getByRole("button", { name: "Remove from saved" });
     await expect(removeAlias).toHaveCount(2);
     await expect(desktop.locator("#saved-count")).toHaveText(savedCount);
+    await ensureSidebar();
+    await desktop.getByRole("button", { name: /^Learning library/ }).click();
+    await matchSearch.fill("Rigging #is:saved");
+    await expect(desktopStories).toHaveCount(1);
+    await expect(desktopStories.first()).toContainText("Rigging guide");
+    await matchSearch.fill("");
+    await desktop.locator('[data-lane="Industry"]').press("Enter");
+    await expect(desktopStories.first()).toContainText("Studio news");
+    await desktop.locator('[data-lane="All"]').press("Enter");
+    await ensureSidebar();
+    await desktop.getByRole("button", { name: /^Latest signal/ }).click();
+    await expect(removeAlias).toHaveCount(2);
     await removeAlias.first().click();
     await expect(desktopStories.locator(".save-button:disabled[aria-pressed=false]")).toHaveCount(2);
     await expect(desktop.locator("#saved-count")).toHaveText(String(Number(savedCount) - 1));
