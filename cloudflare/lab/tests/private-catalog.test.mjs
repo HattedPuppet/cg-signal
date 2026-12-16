@@ -556,6 +556,26 @@ test("private mobile reader has the original controls and synchronizes saves wit
     await expect(page.locator("#pinned-total")).toHaveText("0");
     await expect(cards.filter({ hasText: "Houdini の背景制作" }).getByRole("button", { name: /^Pin / })).toBeEnabled();
     await page.unroute("**/feed.json");
+    const d1Feed = await (await page.request.get(localOrigin + "/feed.json")).json();
+    const recent = d1Feed.articles.map(row => ({ ...row, saved: false }));
+    const archivedPin = { ...recent[0], id: "archive-only", title: "Pinned from another device",
+      published_at: "2020-01-01T00:00:00Z", url: "https://catalog.example.test/older", saved: true };
+    let currentFeed = { ...d1Feed, generated_at: "2028-01-01T00:00:00Z", articles: [...recent, archivedPin] };
+    await page.route("**/feed.json", route => route.fulfill({ json: currentFeed }));
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await page.getByRole("button", { name: /Pinned/ }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toContainText(archivedPin.title);
+    currentFeed = { ...d1Feed, generated_at: "2027-01-01T00:00:00Z", articles: recent };
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(page.locator("#pinned-total")).toHaveText("0");
+    await expect(cards).toHaveCount(0);
+    currentFeed = { ...currentFeed, articles: [...recent, archivedPin] };
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toContainText(archivedPin.title);
+    await page.unroute("**/feed.json");
     signedIn = false;
     await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(page.getByRole("link", { name: /Sign in again/ })).toBeVisible();

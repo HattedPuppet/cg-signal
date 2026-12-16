@@ -16,7 +16,8 @@ import { FeedList } from "./feed-list.mjs?v=20261216-v31";
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
 const privateSnapshotMode = privateCatalogMeta?.content === "snapshot";
-const DEFAULT_WINDOW = privateCatalogMode && !privateSnapshotMode ? "all" : "month";
+const privateD1Mode = privateCatalogMode && !privateSnapshotMode;
+const DEFAULT_WINDOW = privateD1Mode ? "all" : "month";
 
 const storageKeys = {
   pinned: "cg-signal-mobile:pinned",
@@ -415,7 +416,12 @@ function render(options = {}) {
   const focusAttribute = ["data-pin-id", "data-category", "data-source-option", "data-toggle-source"]
     .find((attribute) => focused?.hasAttribute(attribute));
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
-  const view = selectMobileView(state.articles, state, { privateSnapshot: privateSnapshotMode });
+  // D1 includes older rows only while saved. Pins must use the latest response
+  // even when Latest is holding its reading position until the banner is clicked.
+  const view = selectMobileView(displayRows(), state, { privateSnapshot: privateSnapshotMode });
+  if (privateD1Mode && state.pendingPayload && state.view !== "pinned") {
+    view.pinnedCount = selectMobileView(displayRows("pinned"), state).pinnedCount;
+  }
   const articles = view.visible.map(article => displayedCoverage(article, state.disabledSources));
   syncControlValues();
   renderCategories(view.categories, view.categoryTotal);
@@ -555,10 +561,19 @@ function storeFeed(payload) {
   }
 }
 
+function displayRows(view = state.view) {
+  if (privateD1Mode && view === "pinned" && state.pendingPayload) {
+    return chronologicalArticles(state.pendingPayload.articles.filter(article => articleIsPublishable(article)));
+  }
+  return state.articles;
+}
+
 function receiveFeed(payload, bookmarkRevision) {
   const newestPayload = state.pendingPayload || state.payload;
-  if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
-  const syncPins = privateCatalogMode && !privateSnapshotMode
+  // D1 fetches are serialized. Its timestamp is the maximum over returned
+  // rows, not a revision: removing a bookmark can make it move backwards.
+  if (!privateD1Mode && newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
+  const syncPins = privateD1Mode
     && bookmarkRevision === pinMutationRevision && !pendingPins.size;
   if (syncPins) {
     state.pinned = new Set(payload.articles.filter(article => article.saved === true).map(article => article.id));
@@ -775,7 +790,7 @@ function clearPrivateView({ signIn = false } = {}) {
 }
 
 async function updatePrivatePin(id, button) {
-  const article = state.articles.find(candidate => candidate.id === id);
+  const article = displayRows().find(candidate => candidate.id === id);
   if (!article || privatePinDisabled(article)) return;
   const revision = privateSessionRevision;
   const saved = !state.pinned.has(id);
@@ -797,7 +812,9 @@ async function updatePrivatePin(id, button) {
       saved ? snapshotSaved.set(key, article) : snapshotSaved.delete(key);
     }
     // Several release IDs can refer to the same private bookmark.
-    for (const row of state.articles) {
+    const rows = privateD1Mode && state.pendingPayload
+      ? [...state.articles, ...state.pendingPayload.articles] : state.articles;
+    for (const row of rows) {
       if (snapshotKey(row) !== key) continue;
       saved ? state.pinned.add(row.id) : state.pinned.delete(row.id);
     }
