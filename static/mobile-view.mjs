@@ -1,4 +1,4 @@
-import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261201-v29";
+import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261216-v31";
 
 const DAY = 86_400_000;
 
@@ -18,53 +18,58 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     lanes: new Map(), sources: new Map(), categories: new Map(),
   };
 
-  const searchActive = Boolean(search?.trim());
-  const byId = searchActive ? new Map(articles.map(article => [article.id, article])) : null;
-  const leadMatches = (id, categoryChoice = category) => {
-    const lead = byId?.get(id);
-    if (!lead || (privateSnapshot && lead.catalog_saved_only)) return false;
-    const ids = articleSourceIds(lead);
-    return !(ids.size && disabledSources.size && [...ids].every(sourceId => disabledSources.has(sourceId)))
-      && (source === "All" || ids.has(source))
-      && (lane === "All" || lane === lead.lane)
-      && (categoryChoice === "All" || articleCategories(lead).includes(categoryChoice))
-      && searchMatches(lead) && articleWithinPublicationWindow(lead, timeWindow, now);
-  };
+  // Count each group once per facet, independently of which member
+  // represents the group under the current filters. Pins keep their own IDs.
+  const pins = view === "pinned";
+  const seen = new Map();
+  function count(facet, key, group) {
+    if (group) {
+      let groups = seen.get(facet);
+      if (!groups) seen.set(facet, groups = new Map());
+      let keys = groups.get(group);
+      if (!keys) groups.set(group, keys = new Set());
+      if (keys.has(key)) return;
+      keys.add(key);
+    }
+    if (typeof facet === "string") result[facet]++;
+    else increment(facet, key);
+  }
+  const visibleLeads = new Set();
+  const leadIds = new Set(articles.map(a => a.ai_grouped_into).filter(Boolean));
   for (const article of articles) {
     const ids = articleSourceIds(article);
+    const lead = leadIds.has(article.id) || article.ai_group_lead;
+    if (lead && disabledSources.has(article.source_id)) continue;
     if (ids.size && disabledSources.size && [...ids].every(id => disabledSources.has(id))) continue;
     const isPinned = pinned.has(article.id);
     if (isPinned) result.pinnedCount++;
-    const inWindow = !(privateSnapshot && article.catalog_saved_only) && articleWithinPublicationWindow(article, timeWindow, now);
-    const inView = view === "pinned" ? isPinned
-      : (!article.ai_grouped_into || (searchActive && !leadMatches(article.ai_grouped_into))) && inWindow;
-    if (!inView && view !== "pinned" && searchActive && article.ai_grouped_into && inWindow
-        && (lane === "All" || lane === article.lane) && (source === "All" || ids.has(source)) && searchMatches(article)) {
-      // Count each facet as if it were selected. Its result may reveal a
-      // secondary even when the All-category view shows only the lead.
-      for (const name of articleCategories(article)) {
-        if (!leadMatches(article.ai_grouped_into, name)) increment(result.categories, name);
-      }
-    }
+    const inView = pins ? isPinned : !(privateSnapshot && article.catalog_saved_only)
+      && articleWithinPublicationWindow(article, timeWindow, now);
+    const group = pins ? null : article.ai_grouped_into || (lead ? article.id : null);
     if (inView) {
-      result.laneTotal++;
-      increment(result.lanes, article.lane);
+      count("laneTotal", null, group);
+      count(result.lanes, article.lane, group);
     }
-    // The public phone source picker shows the whole enabled catalog in Pins;
-    // private snapshot Pins only count pinned articles. Never widen the list.
-    if (!inView && !(view === "pinned" && !privateSnapshot)) continue;
+    // Public Pins keeps the whole enabled catalog in the source picker.
+    if (!inView && !(pins && !privateSnapshot)) continue;
     if (lane !== "All" && article.lane !== lane) continue;
     if (!searchMatches(article)) continue;
     const categories = articleCategories(article);
     const categoryMatches = category === "All" || categories.includes(category);
     if (categoryMatches) {
-      result.sourceTotal++;
-      for (const id of ids) increment(result.sources, id);
+      count("sourceTotal", null, group);
+      for (const id of ids) count(result.sources, id, group);
     }
     if (!inView || (source !== "All" && !ids.has(source))) continue;
-    result.categoryTotal++;
-    for (const name of categories) increment(result.categories, name);
-    if (categoryMatches) result.visible.push(article);
+    count("categoryTotal", null, group);
+    for (const name of categories) count(result.categories, name, group);
+    if (categoryMatches) {
+      result.visible.push(article);
+      if (lead) visibleLeads.add(article.id);
+    }
+  }
+  if (!pins && visibleLeads.size) {
+    result.visible = result.visible.filter(article => !visibleLeads.has(article.ai_grouped_into));
   }
   return result;
 }

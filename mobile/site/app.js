@@ -8,9 +8,9 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261201-v29";
-import { selectMobileView } from "./mobile-view.mjs?v=20261201-v29";
-import { FeedList } from "./feed-list.mjs?v=20261201-v29";
+} from "./domain.mjs?v=20261216-v31";
+import { selectMobileView } from "./mobile-view.mjs?v=20261216-v31";
+import { FeedList } from "./feed-list.mjs?v=20261216-v31";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -372,8 +372,9 @@ function renderNewStoriesBanner() {
   let count = 0;
   if (state.pendingPayload && state.view === "latest") {
     const knownIds = new Set(state.articles.map(article => article.id));
-    const pending = state.pendingPayload.articles.filter(article => !knownIds.has(article.id) && articleIsPublishable(article));
-    count = selectMobileView(pending, state, { privateSnapshot: privateSnapshotMode }).visible.length;
+    const pending = state.pendingPayload.articles.filter(article => articleIsPublishable(article));
+    count = selectMobileView(pending, state, { privateSnapshot: privateSnapshotMode }).visible
+      .filter(article => !knownIds.has(article.id)).length;
   }
   elements.newStories.hidden = state.view !== "latest" || count === 0;
   elements.newStories.textContent = `${count} new ${count === 1 ? "story" : "stories"} · Show latest`;
@@ -1081,7 +1082,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261201-v29").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261216-v31").catch(() => {}));
 }
 
 loadFeed();

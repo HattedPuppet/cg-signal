@@ -6,6 +6,24 @@ GitHub Actions still collects RSS and publishes the sanitized feed to GitHub Pag
 - Desktop: https://cg-signal-catalog-staging.hattedpuppet.workers.dev/desktop
 - Fallback (public, separate pins): https://hattedpuppet.github.io/cg-signal/
 
+## Public mobile reader (no login)
+
+https://cg-signal-public.hattedpuppet.workers.dev/ serves static files only. Pins stay in the browser, separate from the private reader and GitHub Pages. Feed and thumbnail requests redirect to public GitHub Pages, so daily refreshes need no Cloudflare deployment. Do not attach private bindings or disable Access on the catalog Worker.
+
+To refresh the public UI from a reviewed checkout with `cloudflare/lab` dependencies installed, run from the repository root in Bash. The isolated directory name sets the Worker name; verify `cg-signal-public` and no bindings before deploying.
+
+```bash
+cf="$PWD/cloudflare/lab/node_modules/.bin/cf"
+work=$(mktemp -d) && out="$work/cg-signal-public" && mkdir -p "$out/site" || exit 1
+cp mobile/site/{app.js,index.html,feed-list.mjs,manifest.json,styles.css,sw.js} \
+   static/{domain.mjs,mobile-view.mjs,favicon.ico,icon-180.png,icon-192.png,icon-512.png} "$out/site/" || exit 1
+printf '%s\n' '/feed.json https://hattedpuppet.github.io/cg-signal/feed.json 302' \
+  '/thumbnails/* https://hattedpuppet.github.io/cg-signal/thumbnails/:splat 302' > "$out/site/_redirects"
+(cd "$out" && "$cf" deploy site --dry-run && grep '"name":"cg-signal-public"' .cloudflare/output/v1/workers/default/worker.config.json)
+# After inspection:
+(cd "$out" && "$cf" deploy site)
+```
+
 ## Deployment on December 9, 2026
 
 [PR #36](https://github.com/HattedPuppet/cg-signal/pull/36) passed independent review and CI. [GitHub run 48318224019](https://github.com/HattedPuppet/cg-signal/actions/runs/48318224019) published 1,500 stories and a 256-item briefing. A locally authenticated Worker read that exact live Pages release and saved a new article in a disposable D1. Staging version `f2a0a2e0-6b3c-4442-bd0d-f69f87e7b8b8` is serving 100% of traffic; previous reviewed-snapshot version `e0c39b11-269f-4797-b035-95900675567d` remains the rollback target. Signed-out reads redirected to Access, the writer returned 403, and the version preview returned 404. Real owner sign-in and a cross-device save still need an owner session.

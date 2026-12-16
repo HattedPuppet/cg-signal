@@ -28,6 +28,17 @@ test("private Latest hides the grouped secondary but Pins keeps it addressable",
     { ...articles[1], ai_grouped_into: "a", summary: "A shared keyword and distinctive nebula" }];
   assert.deepEqual(ids(selectMobileView(feed, filters, { now, privateSnapshot: true })), ["a"]);
   assert.deepEqual(ids(selectMobileView(feed, { ...filters, search: "nebula" }, { now, privateSnapshot: true })), ["b"]);
+  feed[0].sources = [{ id: "one" }, { id: "two" }];
+  feed[1].lane = "Industry";
+  for (const privateSnapshot of [true, false]) {
+    const select = changes => selectMobileView(feed, { ...filters, ...changes }, { now, privateSnapshot });
+    assert.equal(select({}).lanes.get("Industry"), 1);
+    assert.equal(select({}).laneTotal, 1);
+    assert.equal(select({}).categories.get("Unity"), 1);
+    assert.deepEqual(ids(select({ category: "Unity" })), ["b"]);
+    assert.deepEqual(ids(select({ lane: "Industry" })), ["b"]);
+    assert.deepEqual(ids(select({ disabledSources: new Set(["one"]) })), ["b"]);
+  }
   const shared = { ...filters, search: "shared" };
   const result = selectMobileView(feed, shared, { now, privateSnapshot: true });
   assert.deepEqual(ids(result), ["a"]);
