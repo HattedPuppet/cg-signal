@@ -31,7 +31,7 @@ NOT_RELEASE = re.compile(
     r"アルファ|ベータ|プレビュー|プレリリース|リリース候補|候補版|開発版|試験版|テスト版|チュートリアル|先行|作り方|メイキング|比較|まとめ"
 )
 PRODUCT_PREFIX = re.compile(r"[a-z0-9]+(?:[ -]+[a-z0-9]+)*")
-PRERELEASE = re.compile(r"(?<![a-z])(?:beta|alpha|preview|nightly|rc|pre[ -]?release)(?:[ -]?\d+)?(?![a-z])")
+PRERELEASE = re.compile(r"(?<![a-z])(?:beta|alpha|preview|nightly|rc|candidate|pre[ -]?release|early[ -]?access|test[ -]?build|experimental)(?:[ -]?\d+)?(?![a-z])")
 PRODUCT_NOISE = {"introduces", "announces", "available", "release", "releases", "released", "latest", "update", "updates", "official", "features", "rendering", "graphics", "software", "developer", "workflow", "support", "edition"}
 
 
