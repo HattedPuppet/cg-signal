@@ -23,6 +23,12 @@ test("phone facets exclude only their own selection and preserve card order", ()
   assert.equal(partial.pinnedCount, 1);
 });
 
+test("the private pin badge counts bookmark keys while public pins count IDs", () => {
+  const aliases = [articles[0], articles[2]].map(row => ({ ...row, url: "https://example.test/alias" }));
+  assert.equal(selectMobileView(aliases, filters, { now, privateSnapshot: true }).pinnedCount, 1);
+  assert.equal(selectMobileView(aliases, filters, { now }).pinnedCount, 2);
+});
+
 test("private Latest hides the grouped secondary but Pins keeps it addressable", () => {
   const feed = [{ ...articles[0], summary: "A shared keyword" },
     { ...articles[1], ai_grouped_into: "a", summary: "A shared keyword and distinctive nebula" }];

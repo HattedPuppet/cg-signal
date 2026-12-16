@@ -55,7 +55,8 @@ export default defineConfig(({ mode }) => {
   }
   if (mode === "private-pilot" || mode === "private-staging") {
     const staging = mode === "private-staging";
-    const env = configEnv(staging ? [".env.private-pilot.local", ".env.private-staging.local"] : [".env.private-pilot.local"]);
+    const env = configEnv([".env.private-pilot.local", ".env.private-staging.local", ".env.native-collector-shadow.local"]);
+    const peer = staging ? "CG_SIGNAL_PILOT_" : "CG_SIGNAL_STAGING_";
     const prefix = staging ? "CG_SIGNAL_STAGING_" : "CG_SIGNAL_PILOT_";
     const setting = (key: string) => env[prefix + key] ?? "";
     const settings = configuredPrivate({
@@ -65,10 +66,10 @@ export default defineConfig(({ mode }) => {
       collectorAudience: setting("COLLECTOR_AUD"),
       ownerEmail: setting("OWNER_EMAIL"),
       collectorClientId: setting("COLLECTOR_CLIENT_ID"),
-    }, staging ? env.CG_SIGNAL_PILOT_DATABASE_ID : undefined);
-    if (staging && [settings.readerAudience, settings.collectorAudience].some(audience =>
-      [env.CG_SIGNAL_PILOT_READER_AUD, env.CG_SIGNAL_PILOT_COLLECTOR_AUD].includes(audience))) {
-      throw new Error("Private staging cannot reuse the pilot's Access applications.");
+    }, env[peer + "DATABASE_ID"], env.CG_SIGNAL_SHADOW_DATABASE_ID);
+    if ([settings.readerAudience, settings.collectorAudience].some(audience =>
+      [env[peer + "READER_AUD"], env[peer + "COLLECTOR_AUD"]].includes(audience))) {
+      throw new Error("Private pilot and staging cannot share Access applications.");
     }
     const phoneView = setting("PHONE_VIEW") === "1";
     // Snapshot assets are a staging-only, deliberate opt-in. Never bypass the authorizer.
@@ -135,9 +136,9 @@ function configEnv(files: string[]): Record<string, string | undefined> {
   return nodeProcess.env;
 }
 
-function configuredPrivate(settings: PrivateSettings, otherDatabaseId?: string): PrivateSettings {
+function configuredPrivate(settings: PrivateSettings, ...peerIds: (string | undefined)[]): PrivateSettings {
   const databaseId = settings.databaseId.toLowerCase();
-  const excluded = [localDatabaseId, localCollectorId, cloudDatabaseId, otherDatabaseId];
+  const excluded = [localDatabaseId, localCollectorId, cloudDatabaseId, ...peerIds];
   if (excluded.some(id => id?.toLowerCase() === databaseId) ||
       !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(databaseId) ||
       !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(settings.issuer) ||

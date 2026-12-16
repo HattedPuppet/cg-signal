@@ -35,6 +35,7 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     else increment(facet, key);
   }
   const visibleLeads = new Set();
+  const pinnedKeys = new Set();
   const leadIds = new Set(articles.map(a => a.ai_grouped_into).filter(Boolean));
   for (const article of articles) {
     const ids = articleSourceIds(article);
@@ -42,7 +43,10 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     if (lead && disabledSources.has(article.source_id)) continue;
     if (ids.size && disabledSources.size && [...ids].every(id => disabledSources.has(id))) continue;
     const isPinned = pinned.has(article.id);
-    if (isPinned) result.pinnedCount++;
+    if (isPinned) {
+      const key = privateSnapshot && article.url ? JSON.stringify([article.source_id, article.url]) : article.id;
+      pinnedKeys.add(key);
+    }
     const inView = pins ? isPinned : !(privateSnapshot && article.catalog_saved_only)
       && articleWithinPublicationWindow(article, timeWindow, now);
     const group = pins ? null : article.ai_grouped_into || (lead ? article.id : null);
@@ -71,5 +75,6 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
   if (!pins && visibleLeads.size) {
     result.visible = result.visible.filter(article => !visibleLeads.has(article.ai_grouped_into));
   }
+  result.pinnedCount = pinnedKeys.size;
   return result;
 }
