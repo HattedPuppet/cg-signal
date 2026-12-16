@@ -123,7 +123,24 @@ export function articleTopics(article = {}) {
   return tags.length ? tags : ["Other production"];
 }
 
+// AI coverage has a separate searchable row for each publisher. Do not
+// let its display-only links alter positive or negative search matches.
+export function displayedCoverage(article, disabledSources) {
+  if (!disabledSources.size || !article.related?.length) return article;
+  // Older deterministic clusters can lack a source_id. Only show a link
+  // when its publisher is unambiguously enabled.
+  const related = article.related.filter(item => {
+    if (item.source_id) return !disabledSources.has(item.source_id);
+    const publishers = (article.sources || []).filter(source => source.name === item.source);
+    return publishers.length === 1 && !disabledSources.has(publishers[0].id);
+  });
+  if (related.length === article.related.length) return article;
+  const enabled = [...articleSourceIds(article)].filter(id => !disabledSources.has(id));
+  return { ...article, related, source_count: enabled.length };
+}
+
 export function articleSourceIds(article = {}) {
+  if (article.ai_group_lead) return new Set([article.source_id]);
   const ids = new Set((article.sources || []).map((source) => source?.id).filter(Boolean));
   if (article.source_id) ids.add(article.source_id);
   return ids;
@@ -186,7 +203,7 @@ export function searchableArticleText(article = {}) {
     ...(article.software_tags || []),
     ...(article.topic_tags || []),
     ...(article.priority_reasons || []),
-    ...(article.related || []).map((item) => `${item?.source || ""} ${item?.title || ""}`),
+    ...(article.ai_group_lead ? [] : article.related || []).map((item) => `${item?.source || ""} ${item?.title || ""}`),
   ].filter(Boolean).join(" ").toLocaleLowerCase();
 }
 
@@ -200,7 +217,7 @@ export function matchesSearchToken(article, token, { isStatus } = {}) {
   }
   if (token.field === "source") {
     const sourceText = [
-      ...(article.sources || []).map((source) => `${source?.id || ""} ${source?.name || ""}`),
+      ...(article.ai_group_lead ? [] : article.sources || []).map((source) => `${source?.id || ""} ${source?.name || ""}`),
       article.source_id,
       article.source,
     ].filter(Boolean).join(" ").toLocaleLowerCase();
@@ -333,6 +350,9 @@ function validRelatedArticle(related) {
 
 function validArticle(article) {
   if (!article || typeof article !== "object" || Array.isArray(article)) return false;
+  if (article.ai_group_lead !== undefined && typeof article.ai_group_lead !== "boolean") return false;
+  if (article.ai_grouped_into !== undefined && (!nonEmptyString(article.ai_grouped_into)
+    || article.ai_grouped_into === article.id || article.ai_group_lead)) return false;
   const requiredStrings = [
     "id", "title", "published_at", "source", "source_id", "lane", "software_group",
   ];
@@ -380,7 +400,18 @@ export function feedPayloadIsStructurallyCompatible(payload) {
   for (const field of ["unique_count", "duplicates_collapsed", "carried_forward_count"]) {
     if (payload[field] !== undefined && !finiteNumber(payload[field])) return false;
   }
-  return payload.articles.every(validArticle);
+  if (!payload.articles.every(validArticle)) return false;
+  if (!payload.articles.some(article => article.ai_grouped_into || article.ai_group_lead)) return true;
+  const byId = new Map(payload.articles.map(article => [article.id, article]));
+  if (byId.size !== payload.articles.length) return false;
+  // Suppress a secondary only if a real, non-secondary lead links to it.
+  // This rules out cycles, chains and accidental references to unrelated cards.
+  return payload.articles.every(article => {
+    if (!article.ai_grouped_into) return true;
+    const lead = byId.get(article.ai_grouped_into);
+    return Boolean(lead?.ai_group_lead && lead.related?.some(item =>
+      item.url === article.url && item.source_id === article.source_id));
+  });
 }
 
 export { validArticle as articleIsRenderSafe };

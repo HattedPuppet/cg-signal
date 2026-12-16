@@ -95,17 +95,22 @@ jobs:
         run: |
           mkdir -p .mobile-cache/history
           cp mobile/dist/feed.json .mobile-cache/history/feed.json
-      - name: Add AI category labels to the public release copy
+      - name: Enrich the public release copy with AI
         id: ai_categories
-        if: ${{ github.ref == 'refs/heads/main' && vars.CG_SIGNAL_AI_CATEGORIES == '1' }}
+        if: ${{ github.ref == 'refs/heads/main' && (vars.CG_SIGNAL_AI_CATEGORIES == '1' || vars.CG_SIGNAL_AI_DUPLICATES == '1') }}
         continue-on-error: true
         shell: bash
         env:
           CG_SIGNAL_WORKERS_AI_ACCOUNT_ID: ${{ vars.CG_SIGNAL_WORKERS_AI_ACCOUNT_ID }}
           CG_SIGNAL_WORKERS_AI_TOKEN: ${{ secrets.CG_SIGNAL_WORKERS_AI_TOKEN }}
+          CG_SIGNAL_AI_CATEGORIES: ${{ vars.CG_SIGNAL_AI_CATEGORIES }}
+          CG_SIGNAL_AI_DUPLICATES: ${{ vars.CG_SIGNAL_AI_DUPLICATES }}
         run: |
-          timeout 75s python -m mobile.ai_categories \
-            --source mobile/dist --output mobile/dist-ai --cache .mobile-cache/ai-categories.json
+          args=()
+          if [[ "$CG_SIGNAL_AI_CATEGORIES" != '1' ]]; then args+=(--skip-categories); fi
+          if [[ "$CG_SIGNAL_AI_DUPLICATES" == '1' ]]; then args+=(--duplicate-cache .mobile-cache/ai-duplicates.json); fi
+          timeout 80s python -m mobile.ai_categories \
+            --source mobile/dist --output mobile/dist-ai --cache .mobile-cache/ai-categories.json "${args[@]}"
           echo 'artifact_path=mobile/dist-ai' >> "$GITHUB_OUTPUT"
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

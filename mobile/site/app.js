@@ -5,6 +5,7 @@ import {
   SOFTWARE_GROUP_COLORS,
   articleCategories,
   articleIsPublishable,
+  displayedCoverage,
   articleSourceIds,
   articleWithinPublicationWindow,
   matchesSearch as matchesSearchQuery,
@@ -233,17 +234,26 @@ function matchesSearch(article) {
 }
 
 function articleHasEnabledSource(article) {
+  if (article.ai_group_lead) return !state.disabledSources.has(article.source_id);
   const sourceIds = articleSourceIds(article);
   return sourceIds.size === 0 || [...sourceIds].some((id) => !state.disabledSources.has(id));
 }
 
-function matchesBaseFilters(article) {
+function matchesBaseCriteria(article) {
   if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
   if (!articleHasEnabledSource(article)) return false;
   if (state.lane !== "All" && article.lane !== state.lane) return false;
   if (state.source !== "All" && !articleSourceIds(article).has(state.source)) return false;
   if (state.view === "pinned" && !state.pinned.has(article.id)) return false;
   return matchesSearch(article);
+}
+
+function matchingCards(rows, predicate) {
+  const matches = rows.filter(predicate);
+  if (state.view === "pinned") return matches;
+  // Reveal a matching secondary only when its lead isn't in the same result set.
+  const ids = new Set(matches.map(article => article.id));
+  return matches.filter(article => !article.ai_grouped_into || !ids.has(article.ai_grouped_into));
 }
 
 function matchesCategory(article) {
@@ -258,12 +268,22 @@ function chronologicalArticles(articles) {
 }
 
 function visibleArticles() {
-  return chronologicalArticles(state.articles.filter((article) => matchesBaseFilters(article) && matchesCategory(article)));
+  return chronologicalArticles(matchingCards(state.articles, article => matchesBaseCriteria(article) && matchesCategory(article)));
 }
 
 function categoryCounts() {
+  if (state.view !== "pinned") {
+    const buckets = new Map();
+    for (const article of state.articles.filter(matchesBaseCriteria)) {
+      for (const category of articleCategories(article)) {
+        if (!buckets.has(category)) buckets.set(category, []);
+        buckets.get(category).push(article);
+      }
+    }
+    return new Map([...buckets].map(([category, rows]) => [category, matchingCards(rows, () => true).length]));
+  }
   const counts = new Map();
-  state.articles.filter(matchesBaseFilters).forEach((article) => {
+  matchingCards(state.articles, matchesBaseCriteria).forEach((article) => {
     articleCategories(article).forEach((category) => counts.set(category, (counts.get(category) || 0) + 1));
   });
   return counts;
@@ -278,7 +298,7 @@ function syncControlValues() {
 function renderCategories() {
   const counts = categoryCounts();
   const categories = SOFTWARE_GROUP_ORDER.filter((category) => counts.has(category) || category === state.category);
-  const allCount = state.articles.filter(matchesBaseFilters).length;
+  const allCount = matchingCards(state.articles, matchesBaseCriteria).length;
   const markup = ["All", ...categories].map((category) => {
     const active = category === state.category;
     const label = category === "All" ? "All categories" : category;
@@ -290,7 +310,7 @@ function renderCategories() {
 }
 
 function sourceContext() {
-  const articles = state.articles.filter((article) => {
+  const matches = state.articles.filter((article) => {
     if (state.view !== "pinned" && !articleWithinTimeWindow(article)) return false;
     if (!articleHasEnabledSource(article)) return false;
     if (state.lane !== "All" && article.lane !== state.lane) return false;
@@ -298,10 +318,15 @@ function sourceContext() {
     return state.category === "All" || articleCategories(article).includes(state.category);
   });
   const counts = new Map();
-  articles.forEach((article) => {
-    articleSourceIds(article).forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
-  });
-  return { articles, counts };
+  const buckets = new Map();
+  for (const article of matches) {
+    for (const id of articleSourceIds(article)) {
+      if (!buckets.has(id)) buckets.set(id, []);
+      buckets.get(id).push(article);
+    }
+  }
+  for (const [id, rows] of buckets) counts.set(id, matchingCards(rows, () => true).length);
+  return { articles: matchingCards(matches, () => true), counts };
 }
 
 function renderSourceButtons() {
@@ -348,6 +373,9 @@ function storyMarkup(article) {
     .filter((reason) => reason !== category)
     .slice(0, 2);
   const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
+  const related = (article.related || []).filter(item => safeUrl(item.url) !== "#");
+  const relatedMarkup = related.length ? `<details class="story-related"><summary>Related coverage (${related.length})</summary><ul>${related.map(item =>
+    `<li><a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a> · ${escapeHtml(item.source)}</li>`).join("")}</ul></details>` : "";
   return `
     <article class="story-card" style="--story-accent:${escapeHtml(article.accent || SOFTWARE_GROUP_COLORS[category] || "#7fa9ff")}">
       <div class="story-image${image ? "" : " no-image"}">
@@ -363,6 +391,7 @@ function storyMarkup(article) {
         <h3><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a></h3>
         <p>${escapeHtml(trimSummary(article.summary))}</p>
         ${reasons.length ? `<div class="reason-list">${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}</div>` : ""}
+        ${relatedMarkup}
         <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}">${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
       </div>
     </article>`;
@@ -380,10 +409,9 @@ function updateStoryCard(card, article) {
 
 function renderNewStoriesBanner() {
   const knownIds = new Set(state.articles.map((article) => article.id));
-  const count = (state.pendingPayload?.articles || []).filter((article) => (
-    articleIsPublishable(article) && !knownIds.has(article.id)
-    && matchesBaseFilters(article) && matchesCategory(article)
-  )).length;
+  const count = matchingCards(state.pendingPayload?.articles || [], article =>
+    articleIsPublishable(article) && matchesBaseCriteria(article) && matchesCategory(article)
+  ).filter(article => !knownIds.has(article.id)).length;
   elements.newStories.hidden = state.view !== "latest" || count === 0;
   elements.newStories.textContent = `${count} new ${count === 1 ? "story" : "stories"} · Show latest`;
 }
@@ -392,7 +420,7 @@ function updateLaneCounts() {
   const enabledArticles = state.articles.filter((article) => articleHasEnabledSource(article) && (state.view === "pinned" ? state.pinned.has(article.id) : articleWithinTimeWindow(article)));
   document.querySelectorAll("[data-lane]").forEach((button) => {
     const lane = button.dataset.lane;
-    const count = lane === "All" ? enabledArticles.length : enabledArticles.filter((article) => article.lane === lane).length;
+    const count = matchingCards(enabledArticles, article => lane === "All" || article.lane === lane).length;
     const active = lane === state.lane;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
@@ -422,7 +450,7 @@ function render(options = {}) {
   const focusAttribute = ["data-pin-id", "data-category", "data-source-option", "data-toggle-source"]
     .find((attribute) => focused?.hasAttribute(attribute));
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
-  const articles = visibleArticles();
+  const articles = visibleArticles().map(article => displayedCoverage(article, state.disabledSources));
   const pinned = state.articles.filter((article) => articleHasEnabledSource(article) && state.pinned.has(article.id)).length;
   syncControlValues();
   renderCategories();
@@ -545,7 +573,9 @@ function receiveFeed(payload) {
   const newestPayload = state.pendingPayload || state.payload;
   if (newestPayload && new Date(payload.generated_at) < new Date(newestPayload.generated_at)) return;
   const knownIds = new Set(state.articles.map((article) => article.id));
-  const hasNewStories = payload.articles.some((article) => articleIsPublishable(article) && !knownIds.has(article.id));
+  const hasNewStories = payload.articles.some(article => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
+    || (state.view === "latest" && matchingCards(payload.articles, article => articleIsPublishable(article) && matchesBaseCriteria(article) && matchesCategory(article))
+      .some(article => !knownIds.has(article.id)));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);
@@ -892,7 +922,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261011-v26").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261209-v30").catch(() => {}));
 }
 
 loadFeed();
