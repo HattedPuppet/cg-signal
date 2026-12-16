@@ -808,6 +808,19 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await expect(latestPhone.locator("#new-stories")).toBeHidden();
     await expect(latestPhoneCards.first().locator(".pin-button")).toBeDisabled();
     await expect(latestPhoneCards.last().locator(".pin-button")).toBeEnabled();
+    await latestPhone.unroute("**/feed.json");
+    const aliases = [secondRow, { ...secondRow, id: "same-bookmark-different-id" }];
+    await latestPhone.route("**/feed.json", route => route.fulfill({
+      headers: { "X-CG-Signal-Snapshot": "1" }, json: { ...baseline, articles: aliases },
+    }));
+    await latestPhone.reload();
+    const aliasButtons = latestPhoneCards.locator(".pin-button");
+    await expect(aliasButtons.first()).toBeVisible();
+    await expect(latestPhoneCards.locator('.pin-button[aria-pressed="true"]')).toHaveCount(2);
+    await aliasButtons.first().click();
+    await expect(latestPhoneCards.locator('.pin-button[aria-pressed="false"]')).toHaveCount(2);
+    await aliasButtons.last().click();
+    await expect(latestPhoneCards.locator('.pin-button[aria-pressed="true"]')).toHaveCount(2);
     await latestPhone.close();
     const grouped = { ...baseline, articles: [groupedLead,
       { ...secondRow, lane: "Industry", ai_grouped_into: firstRow.id, cloud_bookmarkable: false }] };

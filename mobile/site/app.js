@@ -109,7 +109,7 @@ const snapshotSaved = new Map();
 let snapshotSavesLoaded = false;
 const snapshotKey = article => JSON.stringify([article.source_id, article.url]);
 const privatePinDisabled = article => state.savedUnavailable || (privateSnapshotMode && !snapshotSavesLoaded)
-  || pendingPins.has(article.id) || (!state.pinned.has(article.id) && article.cloud_bookmarkable === false);
+  || pendingPins.has(snapshotKey(article)) || (!state.pinned.has(article.id) && article.cloud_bookmarkable === false);
 // The feed's article anchor owns reload/back restoration, not a stale pixel
 // offset restored by the browser while cached and live snapshots are applied.
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -776,8 +776,10 @@ async function updatePrivatePin(id, button) {
   const revision = privateSessionRevision;
   const saved = !state.pinned.has(id);
   pinMutationRevision++;
-  pendingPins.add(id);
+  const key = snapshotKey(article);
+  pendingPins.add(key);
   button.disabled = true;
+  render();
   try {
     const response = await fetch("./api/v1/saved", {
       method: "PUT", cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(10000),
@@ -788,10 +790,13 @@ async function updatePrivatePin(id, button) {
     if (privateAccessDenied(response)) { clearPrivateView({ signIn: true }); return; }
     if (!response.ok) throw new Error("bookmark failed");
     if (privateSnapshotMode) {
-      const key = snapshotKey(article);
       saved ? snapshotSaved.set(key, article) : snapshotSaved.delete(key);
     }
-    saved ? state.pinned.add(id) : state.pinned.delete(id);
+    // Several release IDs can refer to the same private bookmark.
+    for (const row of state.articles) {
+      if (snapshotKey(row) !== key) continue;
+      saved ? state.pinned.add(row.id) : state.pinned.delete(row.id);
+    }
     showBookmarkToast(saved ? "Saved to Pins." : "Removed from Pins.");
   } catch {
     if (revision !== privateSessionRevision) return;
@@ -799,7 +804,7 @@ async function updatePrivatePin(id, button) {
   } finally {
     if (revision === privateSessionRevision) {
       pinMutationRevision++;
-      pendingPins.delete(id);
+      pendingPins.delete(key);
       button.disabled = privatePinDisabled(article);
       render();
     }
