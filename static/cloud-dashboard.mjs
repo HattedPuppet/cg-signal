@@ -79,7 +79,7 @@ export function cloudDashboard(stopOnDenial) {
   }
 
   function summary(payload = feed) {
-    if (ended || !payload) return { savedIds: [], sources: [], count: 0 };
+    if (ended || !payload) return { savedIds: [], savedCount: 0, sources: [], count: 0 };
     const articles = combined(payload);
     const sources = new Map(payload.sources.map(source => [source.id, source]));
     for (const article of articles) {
@@ -89,7 +89,13 @@ export function cloudDashboard(stopOnDenial) {
         id: article.source_id, name: article.source, accent: article.accent || "#7fa9ff", archived: true, count: 1,
       });
     }
-    return { savedIds: articles.filter(article => confirmed.has(key(article))).map(article => article.id),
+    // History and the badge count bookmarks, but Latest renders every release ID.
+    const savedRows = articles.filter(article => confirmed.has(key(article)));
+    const savedIds = new Set(savedRows.map(article => article.id));
+    for (const article of payload.articles) {
+      if (confirmed.has(key(article))) savedIds.add(article.id);
+    }
+    return { savedIds: [...savedIds], savedCount: savedRows.length,
       count: articles.length, sources: [...sources.values()] };
   }
 

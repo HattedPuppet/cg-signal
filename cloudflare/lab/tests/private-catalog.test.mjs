@@ -822,6 +822,20 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await aliasButtons.last().click();
     await expect(latestPhoneCards.locator('.pin-button[aria-pressed="true"]')).toHaveCount(2);
     await latestPhone.close();
+    const savedCount = await desktop.locator("#saved-count").textContent();
+    await desktop.route("**/feed.json", route => route.fulfill({
+      headers: { "X-CG-Signal-Snapshot": "1" },
+      json: { ...baseline, articles: aliases.map(row => ({ ...row, cloud_bookmarkable: false })) },
+    }));
+    await desktop.getByRole("button", { name: "Check for a newer snapshot" }).click();
+    const removeAlias = desktopStories.getByRole("button", { name: "Remove from saved" });
+    await expect(removeAlias).toHaveCount(2);
+    await expect(desktop.locator("#saved-count")).toHaveText(savedCount);
+    await removeAlias.first().click();
+    await expect(desktopStories.locator(".save-button:disabled[aria-pressed=false]")).toHaveCount(2);
+    await expect(desktop.locator("#saved-count")).toHaveText(String(Number(savedCount) - 1));
+    await save(secondRow);
+    await desktop.unroute("**/feed.json");
     const grouped = { ...baseline, articles: [groupedLead,
       { ...secondRow, lane: "Industry", ai_grouped_into: firstRow.id, cloud_bookmarkable: false }] };
     await desktop.route("**/feed.json", route => route.fulfill({ headers: { "X-CG-Signal-Snapshot": "1" }, json: grouped }));

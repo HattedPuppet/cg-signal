@@ -894,7 +894,7 @@ function render() {
   elements.newSince.hidden = !(state.sessionCutoff && newCount);
   const latestCount = groupedCards(inWindow).length;
   elements.allCount.textContent = latestCount;
-  elements.savedCount.textContent = state.saved.size;
+  elements.savedCount.textContent = cloudMode ? state.payload.savedCount ?? 0 : state.saved.size;
   elements.historyCount.textContent = state.payload.history_count ?? state.historyTotal ?? "—";
   elements.sortLabel.textContent = {
     saved: "Learning library",
@@ -1641,14 +1641,14 @@ elements.sidebarToggle.hidden = false;
 
 function syncCloudBookmarks() {
   if (!cloudAdapter || cloudSessionEnded) return;
-  const { savedIds, count, sources } = cloudAdapter.summary();
+  const { savedIds, savedCount, count, sources } = cloudAdapter.summary();
   state.saved = new Set(savedIds);
   if (!state.payload) return;
   for (const source of sources) {
     if (!state.knownSourceIds.has(source.id)) state.activeSources.add(source.id);
   }
   state.knownSourceIds = new Set(sources.map(source => source.id));
-  state.payload = { ...state.payload, history_count: count, sources };
+  state.payload = { ...state.payload, history_count: count, savedCount, sources };
 }
 
 let cloudBookmarkNoticeTimer;
