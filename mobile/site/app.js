@@ -233,12 +233,9 @@ function matchesSearch(article) {
 }
 
 function articleHasEnabledSource(article) {
+  if (article.ai_group_lead) return !state.disabledSources.has(article.source_id);
   const sourceIds = articleSourceIds(article);
   return sourceIds.size === 0 || [...sourceIds].some((id) => !state.disabledSources.has(id));
-}
-
-function matchesLatestWindow(article) {
-  return !article.ai_grouped_into && articleWithinTimeWindow(article);
 }
 
 function matchesBaseCriteria(article) {
@@ -253,7 +250,6 @@ function matchesBaseCriteria(article) {
 function matchingCards(rows, predicate) {
   const matches = rows.filter(predicate);
   if (state.view === "pinned") return matches;
-  if (!state.search.trim()) return matches.filter(article => !article.ai_grouped_into);
   // Reveal a matching secondary only when its lead isn't in the same result set.
   const ids = new Set(matches.map(article => article.id));
   return matches.filter(article => !article.ai_grouped_into || !ids.has(article.ai_grouped_into));
@@ -275,7 +271,7 @@ function visibleArticles() {
 }
 
 function categoryCounts() {
-  if (state.view !== "pinned" && state.search.trim()) {
+  if (state.view !== "pinned") {
     const buckets = new Map();
     for (const article of state.articles.filter(matchesBaseCriteria)) {
       for (const category of articleCategories(article)) {
@@ -415,10 +411,10 @@ function renderNewStoriesBanner() {
 }
 
 function updateLaneCounts() {
-  const enabledArticles = state.articles.filter((article) => articleHasEnabledSource(article) && (state.view === "pinned" ? state.pinned.has(article.id) : matchesLatestWindow(article)));
+  const enabledArticles = state.articles.filter((article) => articleHasEnabledSource(article) && (state.view === "pinned" ? state.pinned.has(article.id) : articleWithinTimeWindow(article)));
   document.querySelectorAll("[data-lane]").forEach((button) => {
     const lane = button.dataset.lane;
-    const count = lane === "All" ? enabledArticles.length : enabledArticles.filter((article) => article.lane === lane).length;
+    const count = matchingCards(enabledArticles, article => lane === "All" || article.lane === lane).length;
     const active = lane === state.lane;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));

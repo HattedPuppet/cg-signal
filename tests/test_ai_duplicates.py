@@ -60,6 +60,14 @@ class AutomaticGroupingTests(unittest.TestCase):
                 result = grouping.group(original, {}, lambda *_args, **_kwargs: self.fail("should not call Qwen"))
                 self.assertIs(result, original)
 
+    def test_group_never_exceeds_nested_reader_limits(self):
+        for field, value in (("source", "😀" * 151), ("source_id", "x" * 201), ("accent", "y" * 101)):
+            for index in (0, 1):
+                rows = [self.a.copy(), self.b.copy()]
+                rows[index][field] = value
+                original = feed(*rows)
+                self.assertIs(grouping.group(original, {}, model), original)
+
     def test_generic_shared_verbs_are_not_product_matches(self):
         payload = feed(release(1, "Blender introduces 4.2 released"), release(2, "Aseprite introduces 4.2 released"))
         self.assertIs(grouping.group(payload, {}, lambda *_a, **_k: self.fail("should not call Qwen")), payload)

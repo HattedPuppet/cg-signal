@@ -578,6 +578,10 @@ test("AI groups hide the secondary card from Latest but preserve its pin", async
     const url = fixtureUrls.mobile_url;
     const payload = await (await page.request.get(`${url}feed.json`)).json();
     const [lead, duplicate] = payload.articles;
+    lead.ai_group_lead = true;
+    lead.lane = "Tech & Development";
+    duplicate.lane = "Industry";
+    lead.sources = [lead, duplicate].map(row => ({ id: row.source_id, name: row.source }));
     duplicate.ai_grouped_into = lead.id;
     duplicate.summary = "Shared deliberate term. The secondary mentions a uniquely searchable nebula color.";
     lead.summary = "Shared deliberate term.";
@@ -590,6 +594,8 @@ test("AI groups hide the secondary card from Latest but preserve its pin", async
     const cards = page.locator(".story-card:not(.skeleton)");
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText(lead.title);
+    await expect(page.locator('[data-category="Houdini"] strong').first()).toHaveText("1");
+    await expect(page.locator('[data-lane="Industry"] strong').first()).toHaveText("1");
     const related = cards.first().getByText("Related coverage (1)", { exact: true });
     await related.click();
     await expect(cards.first().getByRole("link", { name: duplicate.title })).toHaveAttribute("href", duplicate.url);
@@ -613,6 +619,11 @@ test("AI groups hide the secondary card from Latest but preserve its pin", async
     payload.articles[0].title = "Updated grouped lead";
     await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(cards.first().getByRole("heading")).toHaveText("Updated grouped lead");
+    payload.articles.pop();
+    await page.evaluate(id => localStorage.setItem("cg-signal-mobile:disabled-sources", JSON.stringify([id])), lead.source_id);
+    await page.reload();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first().getByRole("heading")).toHaveText(duplicate.title);
     await expect(page.locator("#new-stories")).toBeHidden();
   } finally { await context.close(); }
 });

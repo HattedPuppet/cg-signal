@@ -82,11 +82,18 @@ def cache_key(left: str, right: str, evidence: dict) -> str:
     return hashlib.sha256(wire.encode("ascii")).hexdigest()
 
 
+def fits_group(row: dict) -> bool:
+    # Nested source / related fields have tighter JS UTF-16 limits than articles.
+    limits = {"source_id": 200, "source": 300, "accent": 100, "published_at": 128}
+    return all(len((row.get(key) or "").encode("utf-16-le", "surrogatepass")) <= 2 * limit
+               for key, limit in limits.items())
+
+
 def combine(lead: dict, other: dict) -> dict:
     by_source = {}
     for row in (lead, other):
         by_source.setdefault(row["source_id"], {"id": row["source_id"], "name": row["source"], "accent": row.get("accent", "")})
-    return {**lead, "sources": list(by_source.values()), "source_count": len(by_source), "cluster_size": 2,
+    return {**lead, "ai_group_lead": True, "sources": list(by_source.values()), "source_count": len(by_source), "cluster_size": 2,
             "related": [{key: other[key] for key in ("title", "url", "source", "published_at")}]}
 
 
@@ -169,6 +176,8 @@ def group(feed: dict, cache: dict, run) -> dict:
     grouped = set()
     for i, j in sorted(set(verdicts))[:MAX_GROUPS]:
         if i in grouped or j in grouped:
+            continue
+        if not fits_group(rows[i]) or not fits_group(rows[j]):
             continue
         updated[i] = combine(rows[i], rows[j])
         updated[j] = {**rows[j], "ai_grouped_into": rows[i]["id"]}
