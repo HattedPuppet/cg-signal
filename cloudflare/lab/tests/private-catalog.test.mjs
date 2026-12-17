@@ -702,8 +702,25 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await outage.goto(localOrigin + "/desktop/");
     const toggle = outage.locator("#sidebar-toggle");
     if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
-    await outage.getByRole("button", { name: /^Learning library/ }).click();
+    const library = outage.getByRole("button", { name: /^Learning library/ });
+    await expect(library).toBeEnabled();
     const outageCards = outage.locator(".story-card:not(.skeleton-card)");
+    let finishRetry;
+    const retry = new Promise(resolve => { finishRetry = resolve; });
+    await outage.route("**/feed.json", async route => {
+      await retry;
+      await route.fulfill({ status: 503 });
+    }, { times: 1 });
+    const requested = outage.waitForRequest("**/feed.json");
+    const refresh = outage.getByRole("button", { name: "Check for a newer snapshot" });
+    await refresh.click();
+    await requested;
+    try {
+      if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+      await library.click();
+      await expect(outageCards).toHaveCount(2);
+    } finally { finishRetry(); }
+    await expect(refresh).toBeEnabled();
     await expect(outageCards).toHaveCount(2);
     await expect(outageCards.filter({ hasText: archived.title })).toHaveCount(1);
     await outage.unroute("**/feed.json");

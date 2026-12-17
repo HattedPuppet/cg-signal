@@ -40,8 +40,10 @@ export function cloudDashboard(stopOnDenial) {
   }
 
   function readFeed(refresh = false) {
-    if (feedRead) return feedRead;
+    if (ended) return Promise.reject(new Error("Sign in required"));
+    // Library navigation must not join a potentially failing background refresh.
     if (feed && !refresh) return Promise.resolve(feed);
+    if (feedRead) return feedRead;
     feedRead = (async () => {
       const response = await request("/feed.json");
       if (response.headers.get("X-CG-Signal-Snapshot") !== "1") throw new Error("Snapshot unavailable");
