@@ -718,6 +718,28 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
       await expect(stalled.getByText(archived.title, { exact: true })).toHaveCount(0);
       await stalled.close();
     }
+    const earlyHistory = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    let allowSaved, failLatest;
+    const savedGate = new Promise(resolve => { allowSaved = resolve; });
+    const latestGate = new Promise(resolve => { failLatest = resolve; });
+    await earlyHistory.route("**/api/v1/saved/feed", async route => { await savedGate; await route.continue(); });
+    await earlyHistory.route("**/feed.json", async route => { await latestGate; await route.fulfill({ status: 503 }); });
+    try {
+      await earlyHistory.goto(localOrigin + "/desktop/", { waitUntil: "domcontentloaded" });
+      const menu = earlyHistory.locator("#sidebar-toggle");
+      if (await menu.getAttribute("aria-expanded") !== "true") await menu.click();
+      await earlyHistory.getByRole("button", { name: /^Snapshot history/ }).click();
+      allowSaved();
+      const savedStory = earlyHistory.getByText(archived.title, { exact: true }).first();
+      await expect(savedStory).toBeVisible();
+      failLatest();
+      await expect(earlyHistory.getByRole("button", { name: "Check for a newer snapshot" })).toBeEnabled();
+      await expect(savedStory).toBeVisible();
+    } finally {
+      allowSaved();
+      failLatest();
+      await earlyHistory.close();
+    }
     const outage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
     await outage.route("**/feed.json", route => route.fulfill({ status: 503 }));
     await outage.goto(localOrigin + "/desktop/");

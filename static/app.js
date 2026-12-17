@@ -320,6 +320,9 @@ async function loadUserState() {
     if (state.payload) {
       renderSources(state.payload.sources || []);
       render();
+      // History may have been selected before either independent response.
+      // Requery on saved-state arrival even if Latest has not loaded.
+      if (cloudMode && usesHistoryView()) await loadHistory();
     }
     else renderUserStateControls();
   } catch (error) {
@@ -949,7 +952,7 @@ function renderSources(sources) {
 }
 
 function updateDashboard(payload, { background = false } = {}) {
-  const recoveringLibrary = cloudMode && state.payload?.releaseUnavailable && !payload.releaseUnavailable;
+  const firstRelease = cloudMode && !payload.releaseUnavailable && (!state.payload || state.payload.releaseUnavailable);
   const previousIds = new Set(state.knownArticleIds);
   state.payload = payload;
   state.articles = [...(payload.articles || [])].sort(chronologicalSort);
@@ -970,7 +973,7 @@ function updateDashboard(payload, { background = false } = {}) {
   renderSources(state.payload.sources || []);
   showWarnings(payload);
   render();
-  if (cloudMode && (background || recoveringLibrary) && usesHistoryView()) void loadHistory();
+  if (cloudMode && (background || firstRelease) && usesHistoryView()) void loadHistory();
   if (background && previousIds.size) {
     const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
@@ -1460,7 +1463,6 @@ elements.refresh.addEventListener("click", async () => {
   await loadFeed(true);
   if (cloudMode && !cloudSessionEnded && !stateSaveDirty && !stateSaveInFlight && !cloudBookmarksPending.size) {
     await loadUserState();
-    if (usesHistoryView()) await loadHistory();
   }
 });
 
