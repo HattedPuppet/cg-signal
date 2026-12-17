@@ -605,7 +605,7 @@ function receiveFeed(payload, bookmarkRevision) {
   const hasNewStories = payload.articles.some(article => !article.catalog_saved_only && !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
     || (state.view === "latest" && selectMobileView(payload.articles.filter(article => articleIsPublishable(article)), state, { privateSnapshot: privateCatalogMode }).visible
       .some(article => !knownIds.has(article.id)));
-  if (state.payload && state.articles.length && hasNewStories) {
+  if (state.payload && !state.payload.pinsOnly && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;
     storeFeed(payload);
     // Stage stories, not cross-device changes to the displayed pin controls.
@@ -627,7 +627,7 @@ function renderFeedNotice({ offline = false } = {}) {
   }
   if (offline) messages.push(privateCatalogMode ? "Live refresh unavailable · showing articles already loaded in this tab" : "Live refresh unavailable · showing cached stories");
   if (delayed && !privateCatalogMode) messages.push("Feed refresh is delayed. The scheduled publisher has not produced a recent feed; checking again cannot force a publisher update.");
-  if (delayed && privateSnapshotMode) messages.push("This snapshot is older than 90 minutes. A refresh will only show a newer snapshot if one has been published.");
+  if (delayed && privateSnapshotMode && !payload.pinsOnly) messages.push("This snapshot is older than 90 minutes. A refresh will only show a newer snapshot if one has been published.");
   const names = payload.unavailable_sources || [];
   if (names.length) messages.push(`${names.length} ${names.length === 1 ? "source" : "sources"} unavailable · showing cached stories`);
   if (payload.thumbnails_incomplete) messages.push("Some previews are unavailable; current articles are still shown.");
@@ -671,6 +671,7 @@ async function fetchFeed() {
   const bookmarkRevision = pinMutationRevision;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 20 * 1000);
+  let offline = true;
   const savedRequest = privateSnapshotMode ? fetch("./api/v1/saved/feed", {
     cache: "no-store", redirect: "manual", signal: controller.signal,
   }).then(response => {
@@ -680,7 +681,7 @@ async function fetchFeed() {
       clearPrivateView({ signIn: true });
       controller.abort();
     }
-    return response;
+    return response.ok ? response.json().catch(() => null) : null;
   }, () => null) : null;
   try {
     const response = privateCatalogMode
@@ -695,26 +696,10 @@ async function fetchFeed() {
     if (privateSnapshotMode && response.headers.get("X-CG-Signal-Snapshot") !== "1") throw new Error("Snapshot unavailable.");
     const position = initialPosition || feedList.capturePosition();
     receiveFeed(payload, bookmarkRevision);
-    const offline = !navigator.onLine || response.headers.get("X-CG-Signal-Offline") === "1";
+    offline = !navigator.onLine || response.headers.get("X-CG-Signal-Offline") === "1";
     updateConnection(!offline, offline);
     renderFeedNotice({ offline });
     feedList.restorePosition(position);
-    if (!privateSnapshotMode) return;
-
-    // The snapshot already passed reader authorization. Do not hold its cards
-    // while the independent D1 request loads bookmarks or times out.
-    const savedResponse = await savedRequest;
-    if (sessionRevision !== privateSessionRevision) return;
-    const savedFeed = savedResponse?.ok ? await savedResponse.json().catch(() => null) : null;
-    if (sessionRevision !== privateSessionRevision) return;
-    snapshotSavesLoaded = true;
-    state.savedUnavailable = !feedPayloadIsCompatible(savedFeed);
-    if (!state.savedUnavailable && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
-      snapshotSaved.clear();
-      for (const article of savedFeed.articles) snapshotSaved.set(snapshotKey(article), article);
-    }
-    if (state.payload) applyFeed(state.payload, { position: feedList.capturePosition() });
-    renderFeedNotice({ offline });
   } catch (error) {
     if (sessionRevision !== privateSessionRevision) return;
     const fallback = state.payload || cached;
@@ -733,12 +718,28 @@ async function fetchFeed() {
       elements.notice.textContent = error.message;
       elements.notice.hidden = false;
     }
-    // The fallback is already painted. Keep the companion request alive up
-    // to the same deadline so a later explicit denial can still clear it.
-    if (savedRequest) await savedRequest;
   } finally {
+    // The saved feed has its own authorization and can succeed during a
+    // release outage. Never restore data after either request denied access.
+    const savedFeed = savedRequest && sessionRevision === privateSessionRevision ? await savedRequest : null;
     window.clearTimeout(timeout);
     controller.abort();
+    if (privateSnapshotMode && sessionRevision === privateSessionRevision) {
+      snapshotSavesLoaded = true;
+      state.savedUnavailable = !feedPayloadIsCompatible(savedFeed);
+      if (!state.savedUnavailable && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
+        snapshotSaved.clear();
+        for (const article of savedFeed.articles) snapshotSaved.set(snapshotKey(article), article);
+      }
+      if (state.payload || !state.savedUnavailable) {
+        // On a cold start, keep the archive in Pins only. A real release
+        // must always supersede this placeholder regardless of its date.
+        const base = state.payload || { feed_schema_version: FEED_SCHEMA_VERSION,
+          generated_at: "1970-01-01T00:00:00Z", articles: [], sources: [], pinsOnly: true };
+        applyFeed(base, { position: feedList.capturePosition() });
+        renderFeedNotice({ offline });
+      }
+    }
   }
 }
 

@@ -967,6 +967,23 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await page.getByRole("button", { name: /Pinned/ }).click();
     await expect(cards.first()).toContainText("Saved beyond the latest snapshot");
     await expect(page.getByRole("link", { name: "Morning briefing JSON" })).toHaveAttribute("href", "./briefing.json");
+    await page.route("**/feed.json", route => route.fulfill({ status: 503 }));
+    const refreshPins = page.getByRole("button", { name: "Check for updates" });
+    await save(baseline.articles[1]);
+    await refreshPins.click();
+    await expect(page.locator("#pinned-total")).toHaveText("3");
+    await expect(cards).toHaveCount(3);
+    await request("/api/v1/saved", reader, { target, method: "PUT", requestOrigin: origin,
+      body: JSON.stringify({ source_id: baseline.articles[1].source_id, url: baseline.articles[1].url, saved: false }) });
+    await refreshPins.click();
+    await expect(cards).toHaveCount(2);
+    await page.goto(localOrigin + "/?saved=1");
+    await expect(cards).toHaveCount(2);
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    await page.unroute("**/feed.json");
+    await refreshPins.click();
+    await expect(first.getByRole("button", { name: /^Unpin / })).toBeVisible();
+    await page.goto(localOrigin);
     let releaseSaves;
     const holdSaves = new Promise(resolve => { releaseSaves = resolve; });
     await page.route("**/api/v1/saved/feed", async route => { await holdSaves; await route.fulfill({ status: 503 }); });
