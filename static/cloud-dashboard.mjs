@@ -85,7 +85,11 @@ export function cloudDashboard(stopOnDenial) {
     if (ended || !feedPayloadIsStructurallyCompatible(saved)) throw new Error("Saved articles unavailable");
     confirmed.clear();
     for (const article of saved.articles) confirmed.set(key(article), article);
-    return json({ saved: summary().savedIds, muted_sources: [...muted] });
+    // A valid saved response authorizes the Library independently of Latest.
+    feed ??= { feed_schema_version: 2, generated_at: "1970-01-01T00:00:00Z",
+      articles: [], sources: [], history_count: 0, releaseUnavailable: true };
+    return json({ saved: summary().savedIds, muted_sources: [...muted],
+      libraryOnly: feed.releaseUnavailable ? feed : undefined });
   }
 
   function summary(payload = feed) {

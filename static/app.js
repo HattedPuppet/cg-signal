@@ -310,6 +310,8 @@ async function loadUserState() {
     const response = await apiFetch("/api/state");
     if (!response.ok) throw new Error(`State request failed (${response.status})`);
     const stored = await response.json();
+    if (cloudSessionEnded) return;
+    if (cloudMode && !state.payload && stored.libraryOnly) updateDashboard(stored.libraryOnly);
     if (cloudMode) syncCloudBookmarks();
     else state.saved = new Set(Array.isArray(stored.saved) ? stored.saved : []);
     state.mutedSources = new Set(Array.isArray(stored.muted_sources) ? stored.muted_sources : []);
@@ -947,6 +949,7 @@ function renderSources(sources) {
 }
 
 function updateDashboard(payload, { background = false } = {}) {
+  const recoveringLibrary = cloudMode && state.payload?.releaseUnavailable && !payload.releaseUnavailable;
   const previousIds = new Set(state.knownArticleIds);
   state.payload = payload;
   state.articles = [...(payload.articles || [])].sort(chronologicalSort);
@@ -967,7 +970,7 @@ function updateDashboard(payload, { background = false } = {}) {
   renderSources(state.payload.sources || []);
   showWarnings(payload);
   render();
-  if (cloudMode && background && usesHistoryView()) void loadHistory();
+  if (cloudMode && (background || recoveringLibrary) && usesHistoryView()) void loadHistory();
   if (background && previousIds.size) {
     const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
@@ -1084,6 +1087,7 @@ async function loadFeed(
     if (!response.ok) throw new Error(`Feed request failed (${response.status})`);
     const payload = await response.json();
     if (payload.error) throw new Error(payload.detail || payload.error);
+    if (cloudSessionEnded) return;
     updateDashboard(validateFeedPayload(payload), { background });
     syncAfterBackgroundRefresh(payload);
     syncAfterThumbnailRefresh(payload);

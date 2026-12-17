@@ -682,7 +682,24 @@ async function fetchFeed() {
       controller.abort();
     }
     return response.ok ? response.json().catch(() => null) : null;
-  }, () => null) : null;
+  }, () => null).then(savedFeed => {
+    if (privateSnapshotMode && sessionRevision === privateSessionRevision) {
+      snapshotSavesLoaded = true;
+      state.savedUnavailable = !feedPayloadIsCompatible(savedFeed);
+      if (!state.savedUnavailable && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
+        snapshotSaved.clear();
+        for (const article of savedFeed.articles) snapshotSaved.set(snapshotKey(article), article);
+      }
+      if (state.payload || !state.savedUnavailable) {
+        // On a cold start, keep the archive in Pins only. A real release
+        // must always supersede this placeholder regardless of its date.
+        const base = state.payload || { feed_schema_version: FEED_SCHEMA_VERSION,
+          generated_at: "1970-01-01T00:00:00Z", articles: [], sources: [], pinsOnly: true };
+        applyFeed(base, { position: feedList.capturePosition() });
+        renderFeedNotice({ offline });
+      }
+    }
+  }) : null;
   try {
     const response = privateCatalogMode
       ? await fetch("./feed.json", { cache: "no-store", redirect: "manual", signal: controller.signal })
@@ -703,7 +720,7 @@ async function fetchFeed() {
   } catch (error) {
     if (sessionRevision !== privateSessionRevision) return;
     const fallback = state.payload || cached;
-    if (fallback?.articles?.length) {
+    if (fallback?.articles?.length || (privateSnapshotMode && fallback)) {
       const position = feedList.capturePosition();
       if (!state.payload) applyFeed(fallback);
       updateConnection(false, true);
@@ -719,26 +736,11 @@ async function fetchFeed() {
       elements.notice.hidden = false;
     }
   } finally {
-    // The saved feed has its own authorization and can succeed during a
-    // release outage. Never restore data after either request denied access.
-    const savedFeed = savedRequest && sessionRevision === privateSessionRevision ? await savedRequest : null;
-    window.clearTimeout(timeout);
-    controller.abort();
-    if (privateSnapshotMode && sessionRevision === privateSessionRevision) {
-      snapshotSavesLoaded = true;
-      state.savedUnavailable = !feedPayloadIsCompatible(savedFeed);
-      if (!state.savedUnavailable && bookmarkRevision === pinMutationRevision && !pendingPins.size) {
-        snapshotSaved.clear();
-        for (const article of savedFeed.articles) snapshotSaved.set(snapshotKey(article), article);
-      }
-      if (state.payload || !state.savedUnavailable) {
-        // On a cold start, keep the archive in Pins only. A real release
-        // must always supersede this placeholder regardless of its date.
-        const base = state.payload || { feed_schema_version: FEED_SCHEMA_VERSION,
-          generated_at: "1970-01-01T00:00:00Z", articles: [], sources: [], pinsOnly: true };
-        applyFeed(base, { position: feedList.capturePosition() });
-        renderFeedNotice({ offline });
-      }
+    try {
+      if (savedRequest && sessionRevision === privateSessionRevision) await savedRequest;
+    } finally {
+      window.clearTimeout(timeout);
+      controller.abort();
     }
   }
 }

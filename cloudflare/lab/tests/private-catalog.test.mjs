@@ -697,6 +697,27 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await once(server, "listening");
     localOrigin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch();
+    for (const path of ["/desktop/", "/?saved=1"]) {
+      const stalled = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+      let release;
+      const hold = new Promise(resolve => { release = resolve; });
+      await stalled.route("**/feed.json", async route => {
+        await hold;
+        await route.fulfill({ status: 401 }).catch(() => {});
+      });
+      try {
+        await stalled.goto(localOrigin + path, { waitUntil: "domcontentloaded" });
+        if (path.startsWith("/desktop")) {
+          const menu = stalled.locator("#sidebar-toggle");
+          if (await menu.getAttribute("aria-expanded") !== "true") await menu.click();
+          await stalled.getByRole("button", { name: /^Learning library/ }).click({ timeout: 4000 });
+        }
+        await expect(stalled.getByText(archived.title, { exact: true }).first()).toBeVisible();
+      } finally { release(); }
+      await expect(stalled.getByRole("link", { name: /Sign in again/ })).toBeVisible();
+      await expect(stalled.getByText(archived.title, { exact: true })).toHaveCount(0);
+      await stalled.close();
+    }
     const outage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
     await outage.route("**/feed.json", route => route.fulfill({ status: 503 }));
     await outage.goto(localOrigin + "/desktop/");
