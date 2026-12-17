@@ -488,6 +488,26 @@ test("Chrome finds an installable live reader using the signed-in manifest", {
   }
 });
 
+test("D1 separates bookmark-only rows beyond the 1250 most recent articles", async () => {
+  const { runtime: target, db } = await createRuntime({ PRIVATE_PHONE_VIEW: "1" });
+  try {
+    await db.prepare(`WITH RECURSIVE series(n) AS (
+      VALUES(1) UNION ALL SELECT n + 1 FROM series WHERE n < 1251
+    ) INSERT INTO collector_materials
+      (source_id, url, collector_id, source_name, title, published_at, lane, topic, topic_tags, software_tags, snapshot_at)
+      SELECT 'fixture', 'https://example.test/' || n, 'fixture', 'Publisher', 'Story ' || n,
+        CASE WHEN n = 1 THEN '2020-01-01T00:00:00Z' ELSE '2025-01-01T00:00:00Z' END,
+        'Industry', 'News', '[]', '[]', '2025-01-01T00:00:00Z' FROM series`).run();
+    await db.prepare("INSERT INTO catalog_bookmarks SELECT source_id, url FROM collector_materials WHERE title IN ('Story 1', 'Story 2')").run();
+    const feed = await request("/feed.json", reader, { target });
+    assert.equal(feed.articles.length, 1251);
+    assert.deepEqual(feed.articles.filter(row => row.catalog_saved_only).map(row => row.title), ["Story 1"]);
+    assert.equal(feed.articles.filter(row => row.saved).length, 2);
+  } finally {
+    await target.dispose();
+  }
+});
+
 test("private mobile reader has the original controls and synchronizes saves without offline storage", {
   skip: process.env.CG_SIGNAL_BROWSER_SMOKE !== "1",
 }, async () => {
@@ -558,13 +578,17 @@ test("private mobile reader has the original controls and synchronizes saves wit
     await page.unroute("**/feed.json");
     const d1Feed = await (await page.request.get(localOrigin + "/feed.json")).json();
     const recent = d1Feed.articles.map(row => ({ ...row, saved: false }));
-    const archivedPin = { ...recent[0], id: "archive-only", title: "Pinned from another device",
+    const archivedPin = { ...recent[0], id: "archive-only", source_id: "archive", catalog_saved_only: true, title: "Pinned from another device",
       published_at: "2020-01-01T00:00:00Z", url: "https://catalog.example.test/older", saved: true };
-    let currentFeed = { ...d1Feed, generated_at: "2028-01-01T00:00:00Z", articles: [...recent, archivedPin] };
+    const incoming = { ...recent[0], id: "fresh", title: "New story", url: "https://catalog.example.test/fresh" };
+    let currentFeed = { ...d1Feed, generated_at: "2028-01-01T00:00:00Z", articles: [incoming, ...recent, archivedPin],
+      sources: [...d1Feed.sources, { id: "archive", name: "Archived publisher" }] };
     await page.route("**/feed.json", route => route.fulfill({ json: currentFeed }));
     await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(page.locator("#pinned-total")).toHaveText("1");
+    await expect(page.locator("#new-stories")).toHaveText("1 new story · Show latest");
     await page.getByRole("button", { name: /Pinned/ }).click();
+    await expect(page.locator('[data-source-option="archive"]')).toHaveCount(1);
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText(archivedPin.title);
     currentFeed = { ...d1Feed, generated_at: "2027-01-01T00:00:00Z", articles: recent };
@@ -575,6 +599,10 @@ test("private mobile reader has the original controls and synchronizes saves wit
     await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText(archivedPin.title);
+    await page.getByRole("button", { name: /Latest/ }).click();
+    await expect(page.locator("#new-stories")).toBeHidden();
+    await expect(cards).toHaveCount(2);
+    await expect(cards.filter({ hasText: archivedPin.title })).toHaveCount(0);
     await page.unroute("**/feed.json");
     signedIn = false;
     await page.getByRole("button", { name: "Check for updates" }).click();

@@ -293,10 +293,16 @@ function renderCategories(counts, allCount) {
   elements.categoryLists.forEach((list) => { list.innerHTML = markup; });
 }
 
+function displaySources() {
+  const payload = privateD1Mode && state.view === "pinned" && state.pendingPayload
+    ? state.pendingPayload : state.payload;
+  return payload?.sources || [];
+}
+
 function renderSourceButtons(counts, allCount) {
   const sources = [
     { id: "All", name: "All sources", accent: "#d7ff57", count: allCount },
-    ...(state.payload?.sources || [])
+    ...displaySources()
       .filter((source) => !state.disabledSources.has(source.id))
       .map((source) => ({ ...source, count: counts.get(source.id) || 0 })),
   ];
@@ -308,7 +314,7 @@ function renderSourceButtons(counts, allCount) {
 }
 
 function renderSourceManager() {
-  const sources = state.payload?.sources || [];
+  const sources = displaySources();
   const enabledCount = sources.filter((source) => !state.disabledSources.has(source.id)).length;
   elements.sourceEnabledTotal.textContent = `${enabledCount}/${sources.length}`;
   elements.sourceManagerList.innerHTML = sources.map((source) => {
@@ -374,9 +380,9 @@ function updateStoryCard(card, article) {
 function renderNewStoriesBanner() {
   let count = 0;
   if (state.pendingPayload && state.view === "latest") {
-    const knownIds = new Set(state.articles.map(article => article.id));
+    const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
     const pending = state.pendingPayload.articles.filter(article => articleIsPublishable(article));
-    count = selectMobileView(pending, state, { privateSnapshot: privateSnapshotMode }).visible
+    count = selectMobileView(pending, state, { privateSnapshot: privateCatalogMode }).visible
       .filter(article => !knownIds.has(article.id)).length;
   }
   elements.newStories.hidden = state.view !== "latest" || count === 0;
@@ -397,7 +403,7 @@ function updateLaneCounts(counts, total) {
 function renderFilterDrawerSummary() {
   const source = state.source === "All"
     ? "All sources"
-    : (state.payload?.sources || []).find((item) => item.id === state.source)?.name || state.source;
+    : displaySources().find((item) => item.id === state.source)?.name || state.source;
   const lane = state.lane === "All" ? "All types" : (state.lane === "Tech & Development" ? "Tech" : state.lane);
   const category = state.category === "All" ? "All categories" : state.category;
   elements.filterDrawerSummary.textContent = `${TIME_WINDOW_LABELS[state.timeWindow]} · ${lane} · ${category} · ${source}`;
@@ -418,9 +424,9 @@ function render(options = {}) {
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
   // D1 includes older rows only while saved. Pins must use the latest response
   // even when Latest is holding its reading position until the banner is clicked.
-  const view = selectMobileView(displayRows(), state, { privateSnapshot: privateSnapshotMode });
+  const view = selectMobileView(displayRows(), state, { privateSnapshot: privateCatalogMode });
   if (privateD1Mode && state.pendingPayload && state.view !== "pinned") {
-    view.pinnedCount = selectMobileView(displayRows("pinned"), state).pinnedCount;
+    view.pinnedCount = selectMobileView(displayRows("pinned"), state, { privateSnapshot: true }).pinnedCount;
   }
   const articles = view.visible.map(article => displayedCoverage(article, state.disabledSources));
   syncControlValues();
@@ -444,8 +450,8 @@ function render(options = {}) {
     const replacement = document.querySelector(`[${focusAttribute}="${CSS.escape(focusValue)}"]`) || elements.storyList;
     replacement.focus({ preventScroll: true });
   }
-  const allSourcesDisabled = Boolean(state.payload.sources?.length)
-    && state.payload.sources.every((source) => state.disabledSources.has(source.id));
+  const allSourcesDisabled = Boolean(displaySources().length)
+    && displaySources().every((source) => state.disabledSources.has(source.id));
   elements.empty.querySelector("h2").textContent = allSourcesDisabled ? "All mobile sources are disabled" : "No matching signal";
   elements.empty.querySelector("p").textContent = allSourcesDisabled ? "Enable at least one source to rebuild this phone’s feed." : "Try a broader search or clear your filters.";
   elements.clearFilters.textContent = allSourcesDisabled ? "Enable all sources" : "Clear filters";
@@ -579,8 +585,8 @@ function receiveFeed(payload, bookmarkRevision) {
     state.pinned = new Set(payload.articles.filter(article => article.saved === true).map(article => article.id));
   }
   const knownIds = new Set(state.articles.filter(article => !article.catalog_saved_only).map(article => article.id));
-  const hasNewStories = payload.articles.some(article => !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
-    || (state.view === "latest" && selectMobileView(payload.articles.filter(article => articleIsPublishable(article)), state, { privateSnapshot: privateSnapshotMode }).visible
+  const hasNewStories = payload.articles.some(article => !article.catalog_saved_only && !article.ai_grouped_into && articleIsPublishable(article) && !knownIds.has(article.id))
+    || (state.view === "latest" && selectMobileView(payload.articles.filter(article => articleIsPublishable(article)), state, { privateSnapshot: privateCatalogMode }).visible
       .some(article => !knownIds.has(article.id)));
   if (state.payload && state.articles.length && hasNewStories) {
     state.pendingPayload = payload;

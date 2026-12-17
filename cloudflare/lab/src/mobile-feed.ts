@@ -16,6 +16,7 @@ interface FeedRow {
   software_tags: string;
   topic_tags: string;
   saved: number;
+  saved_only: number;
 }
 
 const projection = `c.source_id, c.source_name, c.url, c.title, c.topic, c.lane, c.published_at, c.snapshot_at, c.software_tags, c.topic_tags`;
@@ -30,14 +31,14 @@ export async function mobileFeed(db: D1Database, { savedOnly = false } = {}) {
   const recentAndSaved = `WITH recent AS (
     SELECT * FROM collector_materials ORDER BY published_at DESC, source_id, url LIMIT ${RECENT_LIMIT}
   )
-  SELECT ${projection}, coalesce(b.url IS NOT NULL, 0) AS saved FROM recent c
+  SELECT ${projection}, coalesce(b.url IS NOT NULL, 0) AS saved, 0 AS saved_only FROM recent c
   LEFT JOIN catalog_bookmarks b USING (source_id, url)
   UNION ALL
-  SELECT ${projection}, 1 AS saved FROM catalog_bookmarks b
+  SELECT ${projection}, 1 AS saved, 1 AS saved_only FROM catalog_bookmarks b
   JOIN collector_materials c USING (source_id, url)
   WHERE NOT EXISTS (SELECT 1 FROM recent r WHERE r.source_id = b.source_id AND r.url = b.url)
   ORDER BY published_at DESC, source_id, url`;
-  const saved = `SELECT ${projection}, 1 AS saved FROM catalog_bookmarks b
+  const saved = `SELECT ${projection}, 1 AS saved, 1 AS saved_only FROM catalog_bookmarks b
     JOIN collector_materials c USING (source_id, url) ORDER BY c.published_at DESC, c.source_id, c.url`;
   const { results } = await db.prepare(savedOnly ? saved : recentAndSaved).all<FeedRow>();
 
@@ -61,7 +62,7 @@ export async function mobileFeed(db: D1Database, { savedOnly = false } = {}) {
     return [{
       id: JSON.stringify([row.source_id, row.url]), source_id: id, source: name, title: row.title.slice(0, 5000), url: row.url,
       published_at: row.published_at, lane, topic: row.topic.slice(0, 120), software_group: group,
-      software_tags: softwareTags, topic_tags: tags(row.topic_tags), summary: "", accent, saved: row.saved === 1,
+      software_tags: softwareTags, topic_tags: tags(row.topic_tags), summary: "", accent, saved: row.saved === 1, catalog_saved_only: row.saved_only === 1,
     }];
   });
   return { feed_schema_version: 2, generated_at: latest || "1970-01-01T00:00:00.000Z",
