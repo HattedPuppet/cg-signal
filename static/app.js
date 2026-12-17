@@ -300,7 +300,9 @@ function retryUserStateSave() {
   persistUserState();
 }
 
+let userStateRead = 0;
 async function loadUserState() {
+  const read = ++userStateRead;
   state.userStateStatus = "loading";
   state.userStateError = null;
   window.clearTimeout(stateSaveTimer);
@@ -310,7 +312,7 @@ async function loadUserState() {
     const response = await apiFetch("/api/state");
     if (!response.ok) throw new Error(`State request failed (${response.status})`);
     const stored = await response.json();
-    if (cloudSessionEnded) return;
+    if (cloudSessionEnded || read !== userStateRead) return;
     if (cloudMode && !state.payload && stored.libraryOnly) updateDashboard(stored.libraryOnly);
     if (cloudMode) syncCloudBookmarks();
     else state.saved = new Set(Array.isArray(stored.saved) ? stored.saved : []);
@@ -326,6 +328,7 @@ async function loadUserState() {
     }
     else renderUserStateControls();
   } catch (error) {
+    if (cloudSessionEnded || read !== userStateRead) return;
     state.userStateStatus = "error";
     state.userStateError = error;
     console.warn("CG Signal could not load local state.", error);

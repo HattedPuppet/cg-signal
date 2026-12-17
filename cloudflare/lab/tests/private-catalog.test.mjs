@@ -766,7 +766,31 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
       const failedSaves = releaseFirst.waitForResponse(res => res.url().endsWith("/api/v1/saved/feed") && res.status() === 503);
       await releaseFirst.getByRole("button", { name: "Check for a newer snapshot" }).click();
       await failedSaves;
+      await expect(releaseFirst.locator("#user-state-status")).toContainText("Saved stories and source preferences are unavailable");
       await expect(historyCards.filter({ hasText: added.title })).toHaveCount(1);
+      await releaseFirst.unroute("**/api/v1/saved/feed");
+      let finishOldRead;
+      const oldRead = new Promise(resolve => { finishOldRead = resolve; });
+      await releaseFirst.route("**/api/v1/saved/feed", async route => {
+        await oldRead;
+        await route.fulfill({ json: { ...baseline, articles: [] } });
+      }, { times: 1 });
+      const refreshHistory = releaseFirst.getByRole("button", { name: "Check for a newer snapshot" });
+      const reading = releaseFirst.waitForRequest("**/api/v1/saved/feed");
+      await refreshHistory.click();
+      await reading;
+      try {
+        await refreshHistory.click();
+        await expect(releaseFirst.locator("#user-state-status")).toBeHidden();
+        await expect(releaseFirst.locator("#saved-count")).toHaveText("2");
+      } finally {
+        const oldResponse = releaseFirst.waitForResponse("**/api/v1/saved/feed");
+        finishOldRead();
+        await (await oldResponse).finished();
+      }
+      await releaseFirst.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(releaseFirst.locator("#saved-count")).toHaveText("2");
+      await expect(historyCards.filter({ hasText: archived.title })).toHaveCount(1);
     } finally {
       deliverRelease();
       deliverSaves();

@@ -12,6 +12,7 @@ export function cloudDashboard(stopOnDenial) {
   // Key by publisher URL, not by the view-specific article ID. Legacy IDs
   // remain intact in the snapshot; the archive uses the catalog projection.
   const confirmed = new Map();
+  let bookmarkRevision = 0;
   const session = new AbortController();
 
   function close() {
@@ -80,11 +81,16 @@ export function cloudDashboard(stopOnDenial) {
   }
 
   async function readState() {
+    const revision = ++bookmarkRevision;
     const response = await request("/api/v1/saved/feed");
     const saved = await response.json();
     if (ended || !feedPayloadIsStructurallyCompatible(saved)) throw new Error("Saved articles unavailable");
-    confirmed.clear();
-    for (const article of saved.articles) confirmed.set(key(article), article);
+    // A slower read must not undo a newer refresh or acknowledged write.
+    // request() still processes Access denials regardless of ordering.
+    if (revision === bookmarkRevision) {
+      confirmed.clear();
+      for (const article of saved.articles) confirmed.set(key(article), article);
+    }
     // A valid saved response authorizes the Library independently of Latest.
     feed ??= { feed_schema_version: 2, generated_at: "1970-01-01T00:00:00Z",
       articles: [], sources: [], history_count: 0, releaseUnavailable: true };
@@ -120,6 +126,7 @@ export function cloudDashboard(stopOnDenial) {
       body: JSON.stringify({ source_id: article.source_id, url: article.url, saved }) })).json();
     if (ended) throw new Error("Sign in required");
     if (acknowledgement?.saved !== saved) throw new Error("Unexpected bookmark acknowledgement");
+    bookmarkRevision++;
     if (saved) confirmed.set(key(article), article);
     else confirmed.delete(key(article));
   }
