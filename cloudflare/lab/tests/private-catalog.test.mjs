@@ -740,6 +740,38 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
       failLatest();
       await earlyHistory.close();
     }
+    const releaseFirst = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    let deliverRelease, deliverSaves;
+    const releaseReady = new Promise(resolve => { deliverRelease = resolve; });
+    const savesReady = new Promise(resolve => { deliverSaves = resolve; });
+    await releaseFirst.route("**/feed.json", async route => { await releaseReady; await route.continue(); }, { times: 1 });
+    await releaseFirst.route("**/api/v1/saved/feed", async route => { await savesReady; await route.continue().catch(() => {}); });
+    try {
+      await releaseFirst.goto(localOrigin + "/desktop/", { waitUntil: "domcontentloaded" });
+      const menu = releaseFirst.locator("#sidebar-toggle");
+      if (await menu.getAttribute("aria-expanded") !== "true") await menu.click();
+      await releaseFirst.getByRole("button", { name: /^Snapshot history/ }).click();
+      deliverRelease();
+      const historyCards = releaseFirst.locator(".story-card:not(.skeleton-card)");
+      await expect(historyCards.filter({ hasText: baseline.articles[0].title })).toHaveCount(1);
+      await expect(historyCards.filter({ hasText: archived.title })).toHaveCount(0);
+      deliverSaves();
+      await expect(historyCards).toHaveCount(3);
+      const added = { ...baseline.articles[0], id: "manual-refresh", title: "Manual refresh story",
+        url: "https://example.test/manual-refresh" };
+      await releaseFirst.route("**/feed.json", route => route.fulfill({
+        headers: { "X-CG-Signal-Snapshot": "1" }, json: { ...baseline, articles: [added, ...baseline.articles] },
+      }));
+      await releaseFirst.route("**/api/v1/saved/feed", route => route.fulfill({ status: 503 }));
+      const failedSaves = releaseFirst.waitForResponse(res => res.url().endsWith("/api/v1/saved/feed") && res.status() === 503);
+      await releaseFirst.getByRole("button", { name: "Check for a newer snapshot" }).click();
+      await failedSaves;
+      await expect(historyCards.filter({ hasText: added.title })).toHaveCount(1);
+    } finally {
+      deliverRelease();
+      deliverSaves();
+      await releaseFirst.close();
+    }
     const outage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
     await outage.route("**/feed.json", route => route.fulfill({ status: 503 }));
     await outage.goto(localOrigin + "/desktop/");

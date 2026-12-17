@@ -952,7 +952,6 @@ function renderSources(sources) {
 }
 
 function updateDashboard(payload, { background = false } = {}) {
-  const firstRelease = cloudMode && !payload.releaseUnavailable && (!state.payload || state.payload.releaseUnavailable);
   const previousIds = new Set(state.knownArticleIds);
   state.payload = payload;
   state.articles = [...(payload.articles || [])].sort(chronologicalSort);
@@ -973,7 +972,8 @@ function updateDashboard(payload, { background = false } = {}) {
   renderSources(state.payload.sources || []);
   showWarnings(payload);
   render();
-  if (cloudMode && (background || firstRelease) && usesHistoryView()) void loadHistory();
+  // Every accepted release changes History independently of saved-state refresh.
+  if (cloudMode && usesHistoryView()) void loadHistory();
   if (background && previousIds.size) {
     const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
