@@ -588,7 +588,13 @@ test("private mobile reader has the original controls and synchronizes saves wit
     await expect(page.locator("#pinned-total")).toHaveText("1");
     await expect(page.locator("#new-stories")).toHaveText("1 new story · Show latest");
     await page.getByRole("button", { name: /Pinned/ }).click();
-    await expect(page.locator('[data-source-option="archive"]')).toHaveCount(1);
+    await page.locator('[data-source-option="archive"]').evaluate(button => button.click());
+    await expect(page.locator('[data-source-option="archive"]')).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: /Latest/ }).click();
+    await expect(page.locator('[data-source-option="All"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#new-stories")).toBeVisible();
+    await expect(cards).toHaveCount(2);
+    await page.getByRole("button", { name: /Pinned/ }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText(archivedPin.title);
     currentFeed = { ...d1Feed, generated_at: "2027-01-01T00:00:00Z", articles: recent };
@@ -850,6 +856,11 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await mobileSaved.goto(`${localOrigin}/?saved=1`);
     await expect(mobileSaved.locator(".story-card:not(.skeleton)").filter({ hasText: baseline.articles[1].title })).toBeVisible();
     await expect(mobileSaved.locator(".story-card:not(.skeleton)").filter({ hasText: baseline.articles[0].title })).toHaveCount(0);
+    await mobileSaved.locator('[data-source-option="older-publisher"]').evaluate(button => button.click());
+    await expect(mobileSaved.locator(".story-card:not(.skeleton)")).toHaveCount(1);
+    await expect(mobileSaved.locator(".story-card:not(.skeleton)")).toContainText(archived.title);
+    await mobileSaved.getByRole("button", { name: /Latest/ }).click();
+    await expect(mobileSaved.locator('[data-source-option="All"]')).toHaveAttribute("aria-pressed", "true");
     await mobileSaved.close();
     const latestPhone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await latestPhone.goto(localOrigin);

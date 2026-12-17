@@ -296,7 +296,22 @@ function renderCategories(counts, allCount) {
 function displaySources() {
   const payload = privateD1Mode && state.view === "pinned" && state.pendingPayload
     ? state.pendingPayload : state.payload;
-  return payload?.sources || [];
+  const sources = payload?.sources || [];
+  if (!privateCatalogMode) return sources;
+  const byId = new Map(sources.map(source => [source.id, source]));
+  const rows = privateD1Mode ? payload?.articles || [] : state.articles;
+  if (state.view === "pinned") {
+    // Saved snapshots may include publishers no longer in the release.
+    for (const row of rows) {
+      if (state.pinned.has(row.id) && !byId.has(row.source_id)) {
+        byId.set(row.source_id, { id: row.source_id, name: row.source, accent: row.accent });
+      }
+    }
+  } else if (privateD1Mode) {
+    const recent = new Set(rows.filter(row => !row.catalog_saved_only).map(row => row.source_id));
+    for (const id of byId.keys()) if (!recent.has(id)) byId.delete(id);
+  }
+  return [...byId.values()];
 }
 
 function renderSourceButtons(counts, allCount) {
@@ -422,6 +437,9 @@ function render(options = {}) {
   const focusAttribute = ["data-pin-id", "data-category", "data-source-option", "data-toggle-source"]
     .find((attribute) => focused?.hasAttribute(attribute));
   const focusValue = focusAttribute ? focused.getAttribute(focusAttribute) : null;
+  // Validate against the destination view before filtering cards or counting arrivals.
+  if (state.source !== "All" && (state.disabledSources.has(state.source)
+    || !displaySources().some(source => source.id === state.source))) state.source = "All";
   // D1 includes older rows only while saved. Pins must use the latest response
   // even when Latest is holding its reading position until the banner is clicked.
   const view = selectMobileView(displayRows(), state, { privateSnapshot: privateCatalogMode });
@@ -540,8 +558,7 @@ function applyFeed(payload, { store = false, position } = {}) {
     state.articles = chronologicalArticles(state.articles);
     persistPinned();
     persistDisabledSources();
-    if (state.disabledSources.has(state.source)
-      || (state.source !== "All" && !payload.sources?.some((source) => source.id === state.source))) state.source = "All";
+
     render(position === undefined ? {} : { position });
   } catch (error) {
     state.payload = previousPayload;
