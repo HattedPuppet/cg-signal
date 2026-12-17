@@ -56,7 +56,14 @@ export function cloudDashboard(stopOnDenial) {
       }));
       feed = { ...payload, articles, warnings: payload.unavailable_sources || [], history_count: articles.length };
       return feed;
-    })().finally(() => { feedRead = undefined; });
+    })().catch(error => {
+      // The release and bookmark store fail independently. Give the library
+      // an empty Latest view on cold start, never a substitute for Access.
+      if (ended || feed) throw error;
+      feed = { feed_schema_version: 2, generated_at: "1970-01-01T00:00:00Z",
+        articles: [], sources: [], history_count: 0, releaseUnavailable: true };
+      return feed;
+    }).finally(() => { feedRead = undefined; });
     return feedRead;
   }
 
@@ -71,12 +78,12 @@ export function cloudDashboard(stopOnDenial) {
   }
 
   async function readState() {
-    const [payload, response] = await Promise.all([readFeed(), request("/api/v1/saved/feed")]);
+    const response = await request("/api/v1/saved/feed");
     const saved = await response.json();
     if (ended || !feedPayloadIsStructurallyCompatible(saved)) throw new Error("Saved articles unavailable");
     confirmed.clear();
     for (const article of saved.articles) confirmed.set(key(article), article);
-    return json({ saved: summary(payload).savedIds, muted_sources: [...muted] });
+    return json({ saved: summary().savedIds, muted_sources: [...muted] });
   }
 
   function summary(payload = feed) {

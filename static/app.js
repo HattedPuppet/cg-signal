@@ -961,7 +961,7 @@ function updateDashboard(payload, { background = false } = {}) {
   }
   state.knownSourceIds = new Set((state.payload.sources || []).map((source) => source.id));
   state.knownArticleIds = new Set(state.articles.map((article) => article.id));
-  elements.lastUpdated.textContent = payload.generated_at
+  elements.lastUpdated.textContent = payload.generated_at && !payload.releaseUnavailable
     ? `Updated ${relativeTime(payload.generated_at)}${payload.cached ? " · local cache" : ""}${payload.refreshing ? " · refreshing" : ""}${payload.thumbnails_refreshing ? " · loading images" : ""}`
     : "Update time unavailable";
   renderSources(state.payload.sources || []);
@@ -1020,6 +1020,11 @@ function syncAfterThumbnailRefresh(payload) {
 }
 
 function showWarnings(payload) {
+  if (cloudMode && payload.releaseUnavailable) {
+    elements.notice.textContent = "Latest is unavailable. The Learning Library uses a separate bookmark service.";
+    elements.notice.hidden = false;
+    return;
+  }
   const warnings = payload.warnings || [];
   const olderSnapshot = cloudMode && Date.now() - Date.parse(payload.generated_at) > 90 * 60 * 1000;
   const widerWindow = cloudMode && !snapshotWindowChosen && state.timeWindow !== snapshotWindowPreference;
