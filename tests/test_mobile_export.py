@@ -437,7 +437,7 @@ class MobileExportTests(unittest.TestCase):
         )
         self.assertIn("format('cg-signal-pr-{0}', github.event.pull_request.number)", workflow)
         self.assertIn("|| 'cg-signal-mobile-pages'", workflow)
-        self.assertIn("uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25", workflow)
+        self.assertIn("uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", workflow)
         self.assertIn("path: .mobile-cache", workflow)
         self.assertIn("--request-cache-dir .mobile-cache/http", workflow)
         self.assertIn("--previous-json .mobile-cache/history/feed.json", workflow)
