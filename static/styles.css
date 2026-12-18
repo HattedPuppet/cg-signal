@@ -605,6 +605,10 @@ kbd {
   outline-offset: 2px;
 }
 
+/* The module restores the saved drawer position before its first paint. */
+#desktop-sidebar[hidden], #sidebar-toggle[hidden], #more-latest[hidden] { display: none; }
+#more-latest { margin: 1rem auto; display: block; padding: .7rem 1.2rem; }
+
 .sidebar-toggle-icon {
   display: block;
   font-size: 27px;
@@ -806,7 +810,6 @@ kbd {
 .topic-filter-group .facet-button {
   gap: 7px;
   padding: 6px 9px;
-  background: color-mix(in srgb, var(--card) 88%, transparent);
   font-size: 9px;
 }
 
@@ -870,11 +873,15 @@ kbd {
   color: var(--ink);
 }
 
-.facet-button.is-active {
-  border-color: var(--category-accent);
-  background: color-mix(in srgb, var(--category-accent) 18%, var(--card));
-  box-shadow: inset 0 -2px var(--category-accent);
-  color: var(--ink);
+/* Accent dots label categories; the pressed fill must work with any accent. */
+.facet-button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--card);
+}
+
+.facet-button[aria-pressed="true"] strong {
+  background: transparent;
 }
 
 .result-summary {
@@ -2088,11 +2095,6 @@ body.night .lane-button.is-active { background: #f0f2ec; color: #171b17; }
 body.night .lane-button[data-lane="Tech & Development"].is-active { background: var(--acid); }
 body.night .lane-button[data-lane="Industry"].is-active { background: var(--orange); }
 body.night .lane-button[data-lane="Business"].is-active { background: var(--violet); }
-body.night .facet-button { background: rgba(0,0,0,.12); }
-body.night .facet-button.is-active {
-  background: color-mix(in srgb, var(--category-accent) 24%, var(--card));
-  color: #f0f2ec;
-}
 
 body.night .source-stack i {
   border-color: var(--card);

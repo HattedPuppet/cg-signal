@@ -18,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from cg_signal.article_policy import article_is_publishable  # noqa: E402
+from mobile.catalog_records import write_catalog_records  # noqa: E402
 from cg_signal.thumbnails import (  # noqa: E402
     canonical_thumbnail_reference,
     read_verified_thumbnail,
@@ -228,9 +229,6 @@ def sanitize_article(value: Any) -> dict[str, Any]:
 def sanitize_feed(payload: Any, *, now: datetime | None = None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("Feed payload must be an object.")
-    generated_at = bounded_string(payload.get("generated_at"), required=True, maximum=128)
-    if parsed_datetime(generated_at) is None:
-        raise ValueError("The feed needs a valid generated_at timestamp to establish its age.")
     articles = []
     reference_time = now or datetime.now(timezone.utc)
     for article in payload.get("articles", []) if isinstance(payload.get("articles", []), list) else []:
@@ -291,7 +289,8 @@ def sanitize_feed(payload: Any, *, now: datetime | None = None) -> dict[str, Any
         "classification_revision": classification_revision,
         # Existing hosted consumers still read this alias during the rollout.
         "classification_version": classification_revision,
-        "generated_at": generated_at,
+        "generated_at": bounded_string(payload.get("generated_at"), required=True, maximum=128)
+        or datetime.now(timezone.utc).isoformat(),
         "newest_article_at": max(articles, key=lambda article: parsed_datetime(article["published_at"]))["published_at"],
         "thumbnails_incomplete": payload.get("thumbnails_incomplete") is True,
         "unique_count": len(articles),
@@ -311,12 +310,20 @@ def parsed_datetime(value: Any) -> datetime | None:
         return None
 
 
-def briefing_snapshot(public_feed: dict[str, Any]) -> dict[str, Any]:
-    """Project the final public feed into the morning task's publication window."""
-    generated = parsed_datetime(public_feed["generated_at"])
+def briefing_window(timestamp: Any) -> tuple[datetime, datetime]:
+    generated = parsed_datetime(timestamp)
     if generated is None:
         raise ValueError("The briefing needs a valid feed timestamp.")
-    window_start = generated - BRIEFING_WINDOW
+    try:
+        generated = generated.astimezone(timezone.utc)
+        return generated, generated - BRIEFING_WINDOW
+    except OverflowError as exc:
+        raise ValueError("The briefing needs a valid feed timestamp.") from exc
+
+
+def briefing_snapshot(public_feed: dict[str, Any]) -> dict[str, Any]:
+    """Project the final public feed into the morning task's publication window."""
+    generated, window_start = briefing_window(public_feed["generated_at"])
     recent = []
     for article in public_feed["articles"]:
         published = parsed_datetime(article["published_at"])
@@ -541,10 +548,17 @@ def build_site(
     thumbnail_root: Path | None = None,
     thumbnail_anchor: Path | None = None,
 ) -> Path:
+    if "generated_at" in payload:
+        supplied = bounded_string(payload["generated_at"], required=True, maximum=128)
+        generated, _ = briefing_window(supplied)
+    else:
+        generated = datetime.now(timezone.utc)
+    payload = {**payload, "generated_at": generated.isoformat()}
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
-    shutil.copy2(PROJECT_ROOT / "static" / "domain.mjs", output / "domain.mjs")
+    for module in ("domain.mjs", "mobile-view.mjs"):
+        shutil.copy2(PROJECT_ROOT / "static" / module, output / module)
     for icon_name in ("favicon.ico", "icon-180.png", "icon-192.png", "icon-512.png"):
         shutil.copy2(PROJECT_ROOT / "static" / icon_name, output / icon_name)
     (output / ".nojekyll").write_text("", encoding="utf-8")
@@ -554,6 +568,7 @@ def build_site(
         thumbnail_root,
         thumbnail_anchor=thumbnail_anchor,
     )
+    write_catalog_records(output, final_payload)
     (output / "feed.json").write_text(
         json.dumps(final_payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
@@ -603,11 +618,7 @@ def main() -> None:
         thumbnail_root=thumbnail_root,
         thumbnail_anchor=thumbnail_anchor,
     )
-    briefing = json.loads((destination / "briefing.json").read_text(encoding="utf-8"))
-    print(
-        f"Built {briefing['feed_article_count']} mobile articles in {destination}. "
-        f"Briefing: {briefing['article_count']} recent articles as of {briefing['generated_at']}."
-    )
+    print(f"Built {len(sanitize_feed(payload)['articles'])} mobile articles in {destination}")
 
 
 if __name__ == "__main__":

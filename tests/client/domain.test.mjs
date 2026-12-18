@@ -11,7 +11,9 @@ import {
   articleIsPublishable,
   articleSourceIds,
   articleTopics,
+  displayedCoverage,
   articleWithinPublicationWindow,
+  availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   matchesSearch,
   normalizeSearchQuery,
@@ -20,6 +22,19 @@ import {
   softwareGroup,
   thumbnailReferenceIsValid,
 } from "../../static/domain.mjs";
+
+test("dated snapshots widen only to the first non-empty publication window", () => {
+  const reference = new Date(2026, 11, 1, 12);
+  const november = { published_at: new Date(2026, 10, 30, 12).toISOString() };
+  const september = { published_at: new Date(2026, 8, 30, 12).toISOString() };
+  const december = { published_at: new Date(2026, 11, 1, 10).toISOString() };
+  const future = { published_at: new Date(2026, 11, 3, 10).toISOString() };
+  assert.equal(availablePublicationWindow([november], "month", reference), "quarter");
+  assert.equal(availablePublicationWindow([september], "month", reference), "all");
+  assert.equal(availablePublicationWindow([november, december], "month", reference), "month");
+  assert.equal(availablePublicationWindow([future], "month", reference), "month");
+  assert.equal(availablePublicationWindow([], "quarter", reference), "quarter");
+});
 
 const article = {
   id: "story-1",
@@ -121,6 +136,31 @@ test("feed schema contract accepts only the canonical structural revision", () =
   assert.equal(feedPayloadIsStructurallyCompatible({ feed_schema_version: 2, articles: [{ ...article, lane: "Unknown" }] }), false);
 });
 
+test("disabled publishers are hidden in deterministic and AI coverage", () => {
+  const sources = [{ id: "one", name: "First" }, { id: "two", name: "Second" }];
+  const related = [{ source: "Second" }, { source_id: "two" }, { source: "Unknown" }, { source_id: "one" }];
+  for (const ai_group_lead of [false, true]) {
+    const lead = { ...article, source_id: "one", ai_group_lead, sources, related };
+    assert.deepEqual(displayedCoverage(lead, new Set(["two"])).related, [related[3]]);
+    assert.equal(displayedCoverage(lead, new Set()), lead);
+  }
+});
+
+test("group pointers require an unambiguous lead with matching coverage", () => {
+  const check = (...articles) => feedPayloadIsStructurallyCompatible({
+    feed_schema_version: 2, generated_at: "2026-08-05T12:00:00Z", sources: [], articles,
+  });
+  const secondary = { ...article, id: "b", ai_grouped_into: "a" };
+  const lead = { ...article, id: "a", url: "https://example.com/lead", ai_group_lead: true, related: [article] };
+  assert.equal(check(secondary, lead), true);
+  assert.equal(check(secondary), false);
+  assert.equal(check(secondary, { ...lead, ai_group_lead: false }), false);
+  assert.equal(check(secondary, { ...article, id: "a", ai_grouped_into: "b" }), false);
+  assert.equal(check(secondary, { ...lead, related: [] }), false);
+  assert.equal(check(secondary, { ...lead, related: [{ ...article, source_id: "other" }] }), false);
+  assert.equal(check(secondary, lead, lead), false);
+});
+
 test("feed schema rejects malformed render fields and URLs", () => {
   const valid = {
     feed_schema_version: 2,
@@ -128,6 +168,9 @@ test("feed schema rejects malformed render fields and URLs", () => {
     sources: [{ id: "example", name: "Example Studio" }],
     articles: [article],
   };
+  for (const marker of [{ ai_grouped_into: article.id }, { ai_grouped_into: 1 }, { ai_group_lead: "true" }]) {
+    assert.equal(feedPayloadIsStructurallyCompatible({ ...valid, articles: [{ ...article, ...marker }] }), false);
+  }
   assert.equal(feedPayloadIsStructurallyCompatible({ ...valid, articles: [{ ...article, software_tags: null }] }), false);
   assert.equal(feedPayloadIsStructurallyCompatible({ ...valid, articles: [{ ...article, sources: [null] }] }), false);
   assert.equal(feedPayloadIsStructurallyCompatible({ ...valid, articles: [{ ...article, related: [{ title: "x" }] }] }), false);

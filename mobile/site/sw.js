@@ -1,5 +1,5 @@
-const CACHE_NAME = "cg-signal-mobile-v26";
-const SHELL = ["./", "./index.html", "./styles.css?v=20261011-v26", "./app.js?v=20261011-v26", "./domain.mjs", "./feed-list.mjs", "./sw.js?v=20261011-v26", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "cg-signal-mobile-v31";
+const SHELL = ["./", "./index.html", "./styles.css?v=20261216-v31", "./app.js?v=20261216-v31", "./domain.mjs?v=20261216-v31", "./feed-list.mjs?v=20261216-v31", "./mobile-view.mjs?v=20261216-v31", "./sw.js?v=20261216-v31", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
