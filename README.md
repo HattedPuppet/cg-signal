@@ -24,6 +24,55 @@ Alternatively, run:
 python server.py
 ```
 
+### Local SQLite backups
+
+Desktop history can be captured as a verified, atomic SQLite snapshot. A
+manual snapshot is written beneath `.backups/` (or to an explicit destination).
+On first launch after this update, CG Signal automatically migrates the live
+schema 1 database to schema 2 in place. The migration preserves articles,
+history, saved IDs, configured sources, muted sources, and the state timestamp,
+but permanently discards notes, reactions, read/manual archive flags, feedback
+context, reduced-source state, and other non-saved state. New backups normalize
+schema 1 only in a temporary copy before publishing a schema 2 snapshot, so
+those discarded fields are omitted. New backups publish manifest format 2 with a
+schema 2 database. Exact legacy format 1/schema 1 snapshots remain accepted and
+are staged and verified before migration. An old schema 1 binary rejects a schema 2 database;
+downgrade requires a separately retained pre-upgrade schema 1
+database or format 1 snapshot and cannot include changes made after upgrade.
+Backing up a live schema 1 database normalizes a temporary copy to format 2/schema 2
+and discards obsolete fields; the live database remains unchanged during backup:
+
+```powershell
+python server.py backup
+python server.py backup --destination C:\path\to\backups
+```
+
+Inspect a snapshot before changing live history, then explicitly confirm
+the restore:
+
+```powershell
+python server.py restore .backups\20260812T120000Z-ab12cd34
+python server.py restore .backups\20260812T120000Z-ab12cd34 --confirm
+```
+
+Restore preview is read-only. A confirmed restore requires the dashboard to
+already be stopped. When a live database exists, the command first creates and
+verifies a `pre-restore` recovery snapshot, stages the candidate beside the
+live database, and verifies it again after replacement. If post-install
+verification fails, that verified recovery snapshot is restored atomically.
+Schema 1 restores are staged and migrated to schema 2 before installation;
+obsolete state is discarded while articles, saved IDs, sources, and muted
+sources are preserved.
+When no live database existed, a failed post-install verification removes the
+failed installed database and its SQLite sidecars to restore the original
+absence. Start the dashboard separately after a restore.
+
+Snapshots contain the complete local SQLite history, including saved state,
+custom source URLs, and full article history. They are private local
+files: never sync or publish them. The manifest contains only structural
+metadata, checksums, and row counts; its checksum detects corruption but does
+not provide authentication or encryption.
+
 The launcher uses Codex's bundled Python when available and otherwise looks for
 Python 3 on the computer. The Python server itself has no third-party runtime
 dependencies. No containers, accounts, API keys, or subscription fees are
@@ -33,8 +82,9 @@ required.
 
 The public-safe mobile edition is built from `mobile/` and deployed through the
 `Refresh mobile signal` GitHub Pages workflow. GitHub gathers the same feeds,
-runs the existing classification and deduplication rules, and refreshes the
-hosted static feed every 30 minutes. The workflow keeps HTTP validators and a
+runs the existing classification and deduplication rules, and schedules a
+hosted static feed refresh every 30 minutes. GitHub may delay scheduled runs;
+the mobile app warns when the published feed is more than 90 minutes old. The workflow keeps HTTP validators and a
 sanitized 100-day rolling history (up to 1,500 stories) in a repository-scoped
 Actions cache, so a temporary publisher outage or a story rotating out of RSS
 does not make recent coverage disappear. A cache miss publishes current
@@ -49,7 +99,24 @@ windows. **Pinned** stories stay device-local. It also includes one-tap
 category and source chips directly in the feed controls, a header search field
 with text and hashtag support, offline fallback, and Android home-screen
 installation.
+Compact cards are the default; an existing comfortable-layout preference is
+preserved. Stories load 40 at a time, automatically near the end or through
+**Show more**. Filters, pins, and background checks reuse unchanged cards and
+keep the reading position. The current view, filters, search, and article
+position are remembered for the browser tab, including reloads.
 Stories remain in one flat newest-first list without a separate recency board.
+Calendar listings and publication dates more than 10 minutes ahead are excluded
+from the news timeline, including cached and carried-forward entries. Actual
+reporting about events remains eligible. Desktop history is not deleted.
+**Check for updates** downloads the latest published feed; it does not trigger
+the GitHub publisher. The visible app checks again every five minutes and on
+returning to the foreground. New arrivals wait behind a **new stories** button
+instead of moving the list while you read; tap it to start at the latest story.
+The status distinguishes feed publication time
+from the newest story date, and Manage sources shows each source's last
+successful check. Offline fallback is explicitly labeled.
+Optional thumbnail failures do not block publishing current articles; available
+verified previews are bundled and missing ones use the normal placeholder.
 The header and filter drawer share one compact sticky surface: tap or swipe its
 handle to pull the full controls out. A persistent Top button jumps directly to
 the first visible article without a smooth-scroll delay. Pins are stored only
@@ -65,8 +132,8 @@ RSS URLs added only to the desktop remain desktop-only unless they are later
 added to the repository's public feed configuration.
 
 The export uses an explicit field allowlist. It never publishes the desktop
-SQLite article history, saved IDs, notes, or any `.cache` file. Learning
-Library, History, notes, and desktop source configuration remain desktop-only;
+SQLite article history, saved IDs, or any `.cache` file. Learning
+Library, History, and desktop source configuration remain desktop-only;
 mobile source enablement and pins are device-local.
 
 To build the same deployment locally from the current feed cache:
@@ -81,6 +148,34 @@ merge used by the Pages workflow.
 The generated, disposable site is written to `mobile/dist/` and is ignored by
 Git.
 
+## Importing private technical notes on Windows
+
+Put daily `cg-signal-notes-YYYY-MM-DD.md` files in a private inbox. For Git
+sync, use a dedicated private repository and clone it outside this checkout.
+Create the inbox files at the root of the private repository's default branch.
+Use your existing Git credentials to clone it, then run these commands from
+the cg-signal checkout in PowerShell:
+
+```powershell
+$inbox = Join-Path $HOME 'CG-Tech-Notes-Inbox'
+$archive = Join-Path $HOME 'CG-Tech-Notes'
+git clone https://github.com/YOUR-ACCOUNT/YOUR-PRIVATE-REPO.git $inbox
+.\sync_tech_notes.ps1 -Inbox $inbox -Archive $archive -PullGit
+.\sync_tech_notes.ps1 -Inbox $inbox -Archive $archive -PullGit -RegisterTask
+```
+
+For a folder already synced by a desktop client, set `$inbox` to that local
+folder and omit `-PullGit`. Keep `$archive` outside the inbox and outside any
+public checkout. The importer uses the date in each batch filename and keeps
+one Markdown file per primary source URL in `$archive`. Open that folder in
+Pi or tell Codex to search its Markdown files.
+
+The Windows task runs at sign-in and every 15 minutes while signed in. Use
+**CG Signal Technical Notes** in Task Scheduler to run it on demand, check
+the last result, or remove it. Git pulls are fast-forward only. If Git cannot
+authenticate in the background, check the clone's credentials in a regular
+PowerShell session before retrying the task.
+
 ## How it behaves
 
 - Feeds check quietly every 15 minutes while the dashboard is open and visible.
@@ -94,18 +189,18 @@ Git.
   `If-Modified-Since` when publishers support them, avoiding downloads and XML
   parsing for unchanged feeds. A failed source can reuse its last snapshot.
 - Every gathered story is also retained in `.cache/cg-signal.db`, a local
-  SQLite archive. **History** searches this complete collection with paging, so
+  SQLite history. **History** searches this complete collection with paging, so
   articles remain findable after they disappear from a publisher's feed.
-- Saved and research-note states are persisted transactionally in
-  `.cache/cg-signal.db`. Browser storage acts as
-  a failure fallback and migrates existing saved state automatically. Existing
-  `.cache/user-state.json` data is imported once during the upgrade and then
-  retained unchanged as recovery evidence. Full-history searches use the same
-  SQLite state for `#is:` filters and research notes.
+- Verified SQLite snapshots live in `.backups/`; they include history and
+  saved/muted state but never feed caches, thumbnails, PID files, lock files, or
+  browser state.
+- Saved IDs and muted-source preferences are persisted transactionally in
+  `.cache/cg-signal.db`; SQLite is authoritative. Full-history searches use the
+  same state for `#is:saved` and `#is:new` filters.
 - **Latest Signal** is the default chronological view and defaults to stories published **this month**. The publication
   window can be widened to the **last three months** (with month separators for
   scanning) or to all articles currently returned by the feeds. Older stories
-  are not deleted: desktop **History** searches the complete local archive.
+  are not deleted: desktop **History** searches the complete local history.
 - **Latest Signal** keeps the primary feed chronological and offers live
   category counts. Multi-tool stories can be found from every relevant software
   filter while appearing only once in the All Stories feed and retaining one
@@ -117,9 +212,8 @@ Git.
   the feed.
 - A divider identifies stories published since the previous visit. Keyboard
   triage uses `J`/`K` to move, `Enter` to open, and `S` to save.
-- Saved stories form a durable Learning Library grouped by software/context.
-  Each item accepts a searchable research note and remains available after the
-  live RSS window moves on.
+- Saved stories form a durable Learning Library grouped by software/context and
+  remain available after the live RSS window moves on.
 - Search supports ordinary text plus combinable tags: `#unreal`, `#blender`,
   `#substance`, `#topic:animation`, `#source:"80 Level"`,
   `#is:saved`, and `#is:new`. Prefix a term with `-` to exclude it,
@@ -164,6 +258,6 @@ Git.
 The hidden launcher records the active server in `.cache/server.pid`; the stop
 shortcut only closes that local CG Signal process.
 
-Desktop notes and source mute state stay local to the PC. Mobile pins and source
+Desktop saved and source mute state stay local to the PC. Mobile pins and source
 enablement stay local to that device and are never synced to the desktop. The
 project intent and product requirements are maintained in `PRD.md`.

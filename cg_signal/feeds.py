@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .article_policy import PUBLICATION_CLOCK_SKEW, article_is_publishable
 from .classification import (
     apply_article_classification,
     classify_lane,
@@ -29,6 +30,7 @@ from .config import (
     FEED_REFRESH_RETRY_SECONDS,
     FEED_SCHEMA_VERSION,
     IMAGE_INDEX_TTL_SECONDS,
+    MAX_FEED_ENTRIES,
     MAX_ITEMS_PER_SOURCE,
     RuntimePaths,
     SOURCE_CACHE_SCHEMA_VERSION,
@@ -113,9 +115,42 @@ def strip_markup(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def parse_date(value: str) -> datetime:
-    if not value:
-        return datetime.now(timezone.utc)
+DATE_FIELD_NAMES = ("pubdate", "published", "updated", "date", "created")
+
+
+def _new_feed_diagnostics() -> dict[str, int]:
+    return {
+        "total": 0,
+        "accepted": 0,
+        "missing_date": 0,
+        "invalid_date": 0,
+        "missing_title_or_link": 0,
+        "future_date": 0,
+        "non_news": 0,
+    }
+
+
+def _item_date(item: ET.Element) -> tuple[datetime | None, str]:
+    """Return the first valid date candidate and its diagnostic status."""
+
+    saw_value = False
+    for field_name in DATE_FIELD_NAMES:
+        for child in item:
+            if local_name(child.tag) != field_name:
+                continue
+            value = "".join(child.itertext()).strip()
+            if not value:
+                continue
+            saw_value = True
+            parsed = parse_date(value)
+            if parsed is not None:
+                return parsed, "valid"
+    return None, "invalid" if saw_value else "missing"
+
+
+def parse_date(value: str | None) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
     try:
         parsed = email.utils.parsedate_to_datetime(value)
         if parsed.tzinfo is None:
@@ -129,8 +164,8 @@ def parse_date(value: str) -> datetime:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc)
-    except ValueError:
-        return datetime.now(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 
 def canonical_url(value: str) -> str:
@@ -212,6 +247,12 @@ def extract_page_image(markup: str, base_url: str) -> str:
 
 
 def parse_feed_document(xml_bytes: bytes) -> ET.Element:
+    leading_whitespace = re.match(
+        br"^[\x09\x0a\x0c\x0d\x20]+(?=<\?xml(?:[\x09\x0a\x0c\x0d\x20]|>))",
+        xml_bytes,
+    )
+    if leading_whitespace:
+        xml_bytes = xml_bytes[leading_whitespace.end():]
     try:
         return ET.fromstring(xml_bytes)
     except ET.ParseError as original_error:
@@ -250,6 +291,7 @@ class FeedService:
         self._refresh_lock = threading.Lock()
         self._thumbnail_condition = threading.Condition()
         self._thumbnail_worker_active = False
+        self._thumbnail_worker_failed = False
         self._thumbnail_pending: tuple[list[dict[str, Any]], str] | None = None
 
     def read_cache(self) -> dict[str, Any] | None:
@@ -425,6 +467,18 @@ class FeedService:
         missing = self.apply_cached_images(articles)
         if not missing:
             return
+        # Feed sources are fetched in configuration order, while the public
+        # feed is rendered newest first.  Prioritise recent stories before
+        # filling the bounded enrichment queue so a slow source cannot starve
+        # the stories users see first.
+        def published_timestamp(article: dict[str, Any]) -> float:
+            value = article.get("published_at", "")
+            try:
+                return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                return float("-inf")
+
+        missing.sort(key=published_timestamp, reverse=True)
         batch_deadline = time.monotonic() + 45
         index = self.read_image_index()
         by_url: dict[str, list[dict[str, Any]]] = {}
@@ -456,9 +510,17 @@ class FeedService:
         for future in pending:
             future.cancel()
         try:
-            executor.shutdown(wait=False, cancel_futures=True)
+            # Cancellation cannot stop work that is already running.  Wait for
+            # those bounded workers and retain their results instead of
+            # discarding thumbnails that finished just after the batch wait.
+            executor.shutdown(wait=True, cancel_futures=True)
         except TypeError:  # pragma: no cover - older Python fallback
-            executor.shutdown(wait=False)
+            executor.shutdown(wait=True)
+        done.update(
+            future
+            for future in pending
+            if future.done() and not future.cancelled()
+        )
 
         now = time.time()
         entries = index.setdefault("entries", {})
@@ -498,16 +560,22 @@ class FeedService:
                 "accent": source["accent"],
             }
             for article in cached.get("articles", [])
+            if article_is_publishable({**article, "source_id": source["id"]})
         ]
+        diagnostics = _new_feed_diagnostics()
         headers = {
             "User-Agent": "CGSignal/1.0 (local personal RSS reader)",
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5",
         }
-        if cached_articles and cached.get("etag"):
+        cache_is_clean = len(cached_articles) == len(cached.get("articles", []))
+        # Reload a contaminated snapshot in full: its old item limit may have
+        # excluded real news behind future/calendar entries.
+        if cached_articles and cache_is_clean and cached.get("etag"):
             headers["If-None-Match"] = str(cached["etag"])
-        if cached_articles and cached.get("last_modified"):
+        if cached_articles and cache_is_clean and cached.get("last_modified"):
             headers["If-Modified-Since"] = str(cached["last_modified"])
         started = time.monotonic()
+        checked_at = datetime.now(timezone.utc)
         try:
             response = self.http.get(
                 source["feed"],
@@ -515,13 +583,17 @@ class FeedService:
                 timeout=22,
                 max_bytes=6_000_000,
             )
-            if response.status == 304 and cached_articles:
+            if response.status == 304 and cached_articles and (
+                "If-None-Match" in headers or "If-Modified-Since" in headers
+            ):
                 return {
                     "source": source, "articles": cached_articles, "ok": True, "message": "",
                     "duration_ms": round((time.monotonic() - started) * 1000),
                     "etag": response.headers.get("ETag", cached.get("etag", "")),
                     "last_modified": response.headers.get("Last-Modified", cached.get("last_modified", "")),
                     "not_modified": True, "used_stale_cache": False,
+                    "diagnostics": diagnostics,
+                    "last_success_at": checked_at.isoformat(),
                 }
             if not 200 <= response.status < 300:
                 raise SafeHttpError(f"HTTP {response.status}")
@@ -529,18 +601,44 @@ class FeedService:
             etag = response.headers.get("ETag", "")
             last_modified = response.headers.get("Last-Modified", "")
             root = parse_feed_document(xml_bytes)
-            entries = [node for node in root.iter() if local_name(node.tag) in {"item", "entry"}]
+            entries: list[ET.Element] = []
+            for node in root.iter():
+                if local_name(node.tag) not in {"item", "entry"}:
+                    continue
+                diagnostics["total"] += 1
+                if diagnostics["total"] > MAX_FEED_ENTRIES:
+                    raise ValueError(f"Feed contains more than {MAX_FEED_ENTRIES} entries")
+                entries.append(node)
             articles: list[dict[str, Any]] = []
             item_limit = int(source.get("limit", MAX_ITEMS_PER_SOURCE))
-            for item in entries[:item_limit]:
+            for item in entries:
+                published, date_status = _item_date(item)
+                if date_status == "missing":
+                    diagnostics["missing_date"] += 1
+                elif date_status == "invalid":
+                    diagnostics["invalid_date"] += 1
                 title = strip_markup(child_text(item, {"title"}))
                 url = article_link(item)
                 if not title or not url:
+                    diagnostics["missing_title_or_link"] += 1
+                if published is None or not title or not url:
+                    continue
+                candidate = {"published_at": published.isoformat(), "source_id": source["id"], "url": url}
+                # Game Developer's dc:date/dc:valid calendar records use event
+                # start/end dates, not publication dates. Do not reject news
+                # articles merely because their titles mention an event.
+                if source["id"] == "game-developer" and any(local_name(child.tag) == "valid" for child in item):
+                    diagnostics["non_news"] += 1
+                    continue
+                if published > checked_at + PUBLICATION_CLOCK_SKEW:
+                    diagnostics["future_date"] += 1
+                    continue
+                if not article_is_publishable(candidate, now=checked_at):
+                    diagnostics["non_news"] += 1
                     continue
                 raw_summary = preferred_child_text(item, ("encoded", "content", "description", "summary"))
                 summary = strip_markup(raw_summary)
                 thumbnail_candidate = first_image(item, raw_summary)
-                published = parse_date(child_text(item, {"pubdate", "published", "updated", "date", "created"}))
                 article_id = hashlib.sha1(
                     f"{source['id']}|{url}".encode("utf-8")
                 ).hexdigest()[:18]
@@ -563,19 +661,32 @@ class FeedService:
                         "_refs": outbound_links(raw_summary, url),
                     }
                 )
+                diagnostics["accepted"] += 1
+            articles.sort(key=lambda article: article["timestamp"], reverse=True)
+            articles = articles[:item_limit]
+            if entries and not diagnostics["accepted"]:
+                raise ValueError("Feed contained no usable dated articles")
             return {
                 "source": source, "articles": articles, "ok": True, "message": "",
                 "duration_ms": round((time.monotonic() - started) * 1000),
                 "etag": etag, "last_modified": last_modified,
                 "not_modified": False, "used_stale_cache": False,
+                "diagnostics": diagnostics,
+                "last_success_at": checked_at.isoformat(),
             }
-        except (SafeHttpError, TimeoutError, ET.ParseError, OSError) as exc:
+        except (SafeHttpError, TimeoutError, ET.ParseError, OSError, ValueError) as exc:
             error = exc
         return {
             "source": source, "articles": cached_articles, "ok": False, "message": str(error),
             "duration_ms": round((time.monotonic() - started) * 1000),
-            "etag": cached.get("etag", ""), "last_modified": cached.get("last_modified", ""),
+            # A failed full reload must remain unconditional on the next run.
+            # Cleaned articles do not represent the old validator's complete
+            # snapshot: news may have been displaced by the rejected entries.
+            "etag": cached.get("etag", "") if cache_is_clean else "",
+            "last_modified": cached.get("last_modified", "") if cache_is_clean else "",
             "not_modified": False, "used_stale_cache": bool(cached_articles),
+            "diagnostics": diagnostics,
+            "last_success_at": cached.get("last_success_at", ""),
         }
 
     def test_source(self, payload: Any) -> dict[str, Any]:
@@ -616,13 +727,16 @@ class FeedService:
                     "feed": source["feed"], "etag": result.get("etag", ""),
                     "last_modified": result.get("last_modified", ""),
                     "articles": result["articles"], "checked_at": checked_at, "last_error": "",
+                    "last_success_at": result.get("last_success_at", ""),
                 }
             elif previous.get("feed") == source["feed"]:
                 updated[source_id] = {
                     **previous,
-                    "etag": result.get("etag") or previous.get("etag", ""),
-                    "last_modified": result.get("last_modified") or previous.get("last_modified", ""),
+                    "etag": result.get("etag", previous.get("etag", "")),
+                    "last_modified": result.get("last_modified", previous.get("last_modified", "")),
+                    "articles": result["articles"],
                     "checked_at": checked_at,
+                    "last_success_at": result.get("last_success_at", previous.get("last_success_at", "")),
                     "last_error": "" if result["ok"] else result["message"][:500],
                 }
         try:
@@ -696,17 +810,19 @@ class FeedService:
                 self._render_cached_article(article)
                 for article in cached.get("articles", []) if isinstance(article, dict)
             ]
+        payload["articles"] = [article for article in payload["articles"] if article_is_publishable(article)]
+        payload["unique_count"] = len(payload["articles"])
         payload["cached"] = True
         payload["refreshing"] = refreshing
         if payload.get("thumbnails_refreshing"):
             with self._thumbnail_condition:
                 active = self._thumbnail_worker_active
             payload["thumbnails_refreshing"] = active or self._refresh_lock.locked()
-        if "archive_count" not in payload:
+        if "history_count" not in payload:
             try:
-                payload["archive_count"] = self.repository.archive_article_count()
+                payload["history_count"] = self.repository.history_article_count()
             except (OSError, sqlite3.Error):
-                payload["archive_count"] = 0
+                payload["history_count"] = 0
         return payload
 
     def update_cached_thumbnail_images(self, articles: list[dict[str, Any]], generated_at: str) -> None:
@@ -745,6 +861,15 @@ class FeedService:
                 if isinstance(article, dict) and "image" in article and "image" not in updated:
                     changed = True
                 image = images_by_url.get(updated.get("url", ""))
+                if not image and isinstance(updated.get("related"), list):
+                    image = next(
+                        (
+                            images_by_url.get(related.get("url", ""), "")
+                            for related in updated["related"]
+                            if isinstance(related, dict) and images_by_url.get(related.get("url", ""), "")
+                        ),
+                        "",
+                    )
                 if image and not updated.get("image"):
                     updated["image"] = image
                     changed = True
@@ -772,10 +897,14 @@ class FeedService:
             try:
                 self.enrich_missing_images(articles)
             except Exception as exc:
+                with self._thumbnail_condition:
+                    self._thumbnail_worker_failed = True
                 print(f"[{datetime.now().strftime('%H:%M:%S')}] Thumbnail refresh failed: {exc}")
             try:
                 self.update_cached_thumbnail_images(articles, generated_at)
             except Exception as exc:
+                with self._thumbnail_condition:
+                    self._thumbnail_worker_failed = True
                 print(f"[{datetime.now().strftime('%H:%M:%S')}] Thumbnail cache update failed: {exc}")
 
     def schedule_thumbnail_enrichment(self, articles: list[dict[str, Any]], generated_at: str) -> bool:
@@ -783,6 +912,7 @@ class FeedService:
             self._thumbnail_pending = (articles, generated_at)
             if self._thumbnail_worker_active:
                 return True
+            self._thumbnail_worker_failed = False
             self._thumbnail_worker_active = True
             threading.Thread(target=self._thumbnail_worker, name="cg-signal-thumbnail-refresh", daemon=True).start()
             return True
@@ -795,7 +925,7 @@ class FeedService:
                 if remaining <= 0:
                     return False
                 self._thumbnail_condition.wait(remaining)
-            return True
+            return not self._thumbnail_worker_failed
 
     def refresh_feed(self, cached: dict[str, Any] | None = None) -> dict[str, Any]:
         configured_sources = self.repository.list_source_configs(enabled_only=True)
@@ -838,14 +968,23 @@ class FeedService:
                 "articles": [
                     self._render_cached_article(apply_article_classification(dict(article)))
                     for article in cached.get("articles", [])
-                    if schema_compatible and isinstance(article, dict)
+                    if schema_compatible and article_is_publishable(article)
                 ],
                 "cached": True, "stale": True, "refreshing": False,
                 "last_refresh_attempt_at": datetime.now(timezone.utc).isoformat(),
                 "warnings": [f"{item['source']['name']}: {item['message']}" for item in failed],
             })
+            fallback["unique_count"] = len(fallback["articles"])
+            fallback["sources"] = [
+                {
+                    **result["source"], "ok": result["ok"], "count": len(result["articles"]),
+                    "used_stale_cache": result["used_stale_cache"],
+                    "last_success_at": result.get("last_success_at", ""),
+                }
+                for result in results
+            ]
             try:
-                fallback["archive_count"] = self.repository.archive_article_count()
+                fallback["history_count"] = self.repository.history_article_count()
                 self.write_cache(fallback)
             except (OSError, sqlite3.Error):
                 pass
@@ -866,15 +1005,16 @@ class FeedService:
                     **result["source"], "ok": result["ok"], "count": len(result["articles"]),
                     "duration_ms": result["duration_ms"], "not_modified": result["not_modified"],
                     "used_stale_cache": result["used_stale_cache"],
+                    "last_success_at": result.get("last_success_at", ""),
                 }
                 for result in results
             ],
             "warnings": [f"{item['source']['name']}: {item['message']}" for item in failed],
         }
         try:
-            payload["archive_count"] = self.repository.archive_articles(clusters)
+            payload["history_count"] = self.repository.record_articles(clusters)
         except (OSError, sqlite3.Error):
-            payload["archive_count"] = self.repository.archive_article_count()
+            payload["history_count"] = self.repository.history_article_count()
         payload["thumbnails_refreshing"] = bool(missing_thumbnail_articles)
         if configured_sources:
             try:

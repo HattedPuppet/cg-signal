@@ -21,7 +21,7 @@
     <a class="skip-link" href="#stories">Skip to stories</a>
 
     <div class="app-shell">
-      <aside id="desktop-sidebar" class="sidebar" aria-label="Dashboard navigation">
+      <aside hidden id="desktop-sidebar" class="sidebar" aria-label="Dashboard navigation">
         <p class="sidebar-kicker">Your creative-tech feed</p>
 
         <nav class="primary-nav" aria-label="Views">
@@ -30,7 +30,7 @@
             <span>Latest signal</span>
             <strong id="all-count">—</strong>
           </button>
-          <button class="nav-item" type="button" data-view="saved">
+          <button class="nav-item" type="button" data-view="saved" disabled aria-disabled="true">
             <span class="nav-symbol" aria-hidden="true">☆</span>
             <span>Learning library</span>
             <strong id="saved-count">0</strong>
@@ -47,7 +47,7 @@
             <h2>Sources</h2>
             <div class="section-actions">
               <button id="manage-sources" class="text-button" type="button" aria-haspopup="dialog" aria-expanded="false">Manage</button>
-              <button id="reset-sources" class="text-button" type="button" title="Restore every source and clear source filters">Reset</button>
+              <button id="reset-sources" class="text-button" type="button" title="Restore every source and clear source filters" disabled aria-disabled="true">Reset</button>
             </div>
           </div>
           <p class="source-filter-hint">Click to isolate · Ctrl-click to combine</p>
@@ -58,11 +58,12 @@
           </div>
         </div>
 
-        <div class="sidebar-note">
+        <div class="sidebar-privacy">
           <span class="privacy-mark" aria-hidden="true">◎</span>
           <div>
             <strong>Private by design</strong>
-            <p>No account. No tracking. Your library and notes stay on this computer.</p>
+            <p>Your saved stories stay on this computer. The separate cloud catalog requires sign-in.</p>
+            <a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a>
           </div>
         </div>
 
@@ -74,7 +75,7 @@
         </div>
       </aside>
 
-      <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="desktop-sidebar" aria-expanded="true" aria-label="Hide navigation panel" title="Hide navigation panel">
+      <button hidden id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="desktop-sidebar" aria-expanded="true" aria-label="Hide navigation panel" title="Hide navigation panel">
         <span class="sidebar-toggle-icon" data-sidebar-toggle-icon aria-hidden="true">‹</span>
       </button>
 
@@ -153,7 +154,7 @@
             <div id="software-filter-group" class="software-filter-group">
               <span class="software-filter-label">Categories</span>
               <div id="software-filters" class="software-filters" role="group" aria-label="Filter Latest Signal by software or context">
-                <button class="facet-button software-button is-active" type="button" data-software="All" aria-pressed="true">All categories <strong>—</strong></button>
+                <button class="facet-button software-button" type="button" data-software="All" aria-pressed="true">All categories <strong>—</strong></button>
               </div>
             </div>
 
@@ -168,6 +169,9 @@
         </section>
 
         <div id="notice" class="notice" role="status" hidden></div>
+        <div id="user-state-status" class="user-state-status" role="status" aria-live="polite" aria-busy="true">
+          <strong>Loading saved stories and source preferences…</strong>
+        </div>
 
         <section id="stories" class="stories-section" aria-live="polite" aria-busy="true">
           <div id="story-grid" class="story-grid loading-grid">
@@ -177,6 +181,7 @@
             <article class="story-card skeleton-card"><div></div><span></span><span></span><span></span></article>
           </div>
 
+          <button id="more-latest" class="text-button" type="button" hidden>Show more stories</button>
           <div id="empty-state" class="empty-state" hidden>
             <span aria-hidden="true">◇</span>
             <h2>No signal here yet</h2>

@@ -1,5 +1,5 @@
-const CACHE_NAME = "cg-signal-mobile-v22";
-const SHELL = ["./", "./index.html", "./styles.css?v=20260811-v22", "./app.js?v=20260811-v22", "./domain.mjs", "./sw.js?v=20260811-v22", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "cg-signal-mobile-v31";
+const SHELL = ["./", "./index.html", "./styles.css?v=20261216-v31", "./app.js?v=20261216-v31", "./domain.mjs?v=20261216-v31", "./feed-list.mjs?v=20261216-v31", "./mobile-view.mjs?v=20261216-v31", "./sw.js?v=20261216-v31", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
@@ -21,10 +21,25 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(
     fetch(event.request)
-      .then((response) => {
-        if (response.ok) caches.open(CACHE_NAME).then((cache) => cache.put(event.request, response.clone()));
+      .then(async (response) => {
+        if (response.ok) {
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put(event.request, response.clone());
+          } catch {
+            // Keep the successful online response even when storage is unavailable.
+          }
+        }
         return response;
       })
-      .catch(() => caches.match(event.request)),
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (!cached) return Response.error();
+        if (!url.pathname.endsWith("/feed.json")) return cached;
+        // A cached 200 is not evidence that the online publisher was reached.
+        const headers = new Headers(cached.headers);
+        headers.set("X-CG-Signal-Offline", "1");
+        return new Response(cached.body, { status: cached.status, headers });
+      }),
   );
 });

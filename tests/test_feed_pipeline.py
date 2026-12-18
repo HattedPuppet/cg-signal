@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from email.message import Message
@@ -8,7 +9,12 @@ from unittest import mock
 from cg_signal.config import FEED_SCHEMA_VERSION, RuntimePaths, SOURCE_CACHE_SCHEMA_VERSION
 from cg_signal.feeds import FeedService
 from cg_signal.safe_http import SafeHttpError, SafeHttpResponse
-from cg_signal.thumbnails import canonical_thumbnail_reference, store_thumbnail, validate_thumbnail_bytes
+from cg_signal.thumbnails import (
+    THUMBNAIL_NEGATIVE_TTL_SECONDS,
+    canonical_thumbnail_reference,
+    store_thumbnail,
+    validate_thumbnail_bytes,
+)
 
 
 def source_fixture():
@@ -48,6 +54,197 @@ class ServiceTestCase(unittest.TestCase):
         self.assertEqual(
             canonical_thumbnail_reference("thumbnails/" + "a" * 64 + ".jpg"),
             "thumbnails/" + "a" * 64 + ".jpg",
+        )
+
+
+class FeedIngestionTests(ServiceTestCase):
+    def feed_response(self, xml: bytes) -> SafeHttpResponse:
+        headers = Message()
+        headers["Content-Type"] = "application/rss+xml"
+        return SafeHttpResponse(200, headers, xml, source_fixture()["feed"])
+
+    def cache_entry(self):
+        return {
+            "feed": source_fixture()["feed"], "etag": '"feed-v2"',
+            "last_modified": "Thu, 30 Jul 2026 00:00:00 GMT", "articles": [cached_article()],
+        }
+
+    def test_valid_entries_are_sorted_before_source_limit(self):
+        xml = b"""<?xml version='1.0'?><rss><channel>
+            <item><title>Oldest</title><link>https://example.com/oldest</link><pubDate>2026-08-01T00:00:00Z</pubDate></item>
+            <item><title>Newest</title><link>https://example.com/newest</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+            <item><title>Middle</title><link>https://example.com/middle</link><pubDate>2026-08-02T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        source = {**source_fixture(), "limit": 2}
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source)
+        self.assertTrue(result["ok"])
+        self.assertEqual([article["title"] for article in result["articles"]], ["Newest", "Middle"])
+        self.assertEqual(result["diagnostics"]["accepted"], 3)
+
+    def test_future_dates_are_excluded_before_the_source_limit(self):
+        xml = b"""<rss><channel>
+            <item><title>Future event</title><link>https://example.com/future</link><pubDate>2099-08-23T00:00:00Z</pubDate></item>
+            <item><title>News</title><link>https://example.com/news</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source({**source_fixture(), "limit": 1})
+        self.assertTrue(result["ok"])
+        self.assertEqual([article["title"] for article in result["articles"]], ["News"])
+        self.assertEqual(result["diagnostics"]["future_date"], 1)
+
+    def test_game_developer_calendar_metadata_is_not_a_news_publication_date(self):
+        xml = b"""<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
+            <item><title>ChinaJoy</title><link>https://www.gamedeveloper.com/keyword/chinajoy</link>
+                <dc:date>2026-07-30T00:00:00Z</dc:date><dc:valid>2026-08-02T00:00:00Z</dc:valid></item>
+            <item><title>gamescom production report</title><link>https://www.gamedeveloper.com/business/gamescom-report</link>
+                <dc:date>2026-08-03T00:00:00Z</dc:date><description>Production news</description></item>
+        </channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source({**source_fixture(), "id": "game-developer", "limit": 1})
+        self.assertTrue(result["ok"])
+        self.assertEqual([article["title"] for article in result["articles"]], ["gamescom production report"])
+        self.assertEqual(result["diagnostics"]["non_news"], 1)
+
+    def test_contaminated_source_cache_is_reloaded_without_http_validators(self):
+        cache = self.cache_entry()
+        cache["articles"].append({**cached_article(), "id": "future", "published_at": "2099-08-23T00:00:00Z"})
+        xml = b"""<rss><channel><item><title>News</title><link>https://example.com/news</link>
+            <pubDate>2026-08-03T00:00:00Z</pubDate></item></channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)) as get:
+            result = self.service.fetch_source(source_fixture(), cache)
+        self.assertNotIn("If-None-Match", get.call_args.kwargs["headers"])
+        self.assertNotIn("If-Modified-Since", get.call_args.kwargs["headers"])
+        self.assertEqual([article["title"] for article in result["articles"]], ["News"])
+        self.assertTrue(result["last_success_at"])
+
+    def test_failed_source_reuses_only_eligible_cached_articles_and_success_timestamp(self):
+        cache = self.cache_entry()
+        cache["last_success_at"] = "2026-07-30T00:00:00+00:00"
+        cache["articles"].append({**cached_article(), "id": "future", "published_at": "2099-08-23T00:00:00Z"})
+        with mock.patch.object(self.service.http, "get", side_effect=SafeHttpError("unavailable")):
+            result = self.service.fetch_source(source_fixture(), cache)
+        self.assertFalse(result["ok"])
+        self.assertEqual([article["id"] for article in result["articles"]], ["article-1"])
+        self.assertEqual(result["last_success_at"], cache["last_success_at"])
+        self.service.update_feed_source_cache({source_fixture()["id"]: cache}, [result])
+        persisted = self.service.read_feed_source_cache()[source_fixture()["id"]]
+        self.assertEqual(persisted["last_success_at"], cache["last_success_at"])
+        self.assertEqual([article["id"] for article in persisted["articles"]], ["article-1"])
+
+    def test_failed_contaminated_reload_keeps_later_recovery_unconditional(self):
+        cache = self.cache_entry()
+        cache["articles"].append({**cached_article(), "id": "future", "published_at": "2099-08-23T00:00:00Z"})
+        with mock.patch.object(self.service.http, "get", side_effect=SafeHttpError("unavailable")):
+            failed = self.service.fetch_source(source_fixture(), cache)
+        self.service.update_feed_source_cache({source_fixture()["id"]: cache}, [failed])
+        persisted = self.service.read_feed_source_cache()[source_fixture()["id"]]
+        self.assertEqual(persisted["etag"], "")
+        self.assertEqual(persisted["last_modified"], "")
+        self.assertEqual([article["id"] for article in persisted["articles"]], ["article-1"])
+
+        # Even an unsolicited 304 cannot certify this underfilled snapshot.
+        headers = Message()
+        headers["ETag"] = cache["etag"]
+        response = SafeHttpResponse(304, headers, b"", source_fixture()["feed"])
+        with mock.patch.object(self.service.http, "get", return_value=response) as get:
+            still_failed = self.service.fetch_source(source_fixture(), persisted)
+        self.assertNotIn("If-None-Match", get.call_args.kwargs["headers"])
+        self.assertNotIn("If-Modified-Since", get.call_args.kwargs["headers"])
+        self.assertFalse(still_failed["ok"])
+        self.assertFalse(still_failed["not_modified"])
+        self.service.update_feed_source_cache({source_fixture()["id"]: persisted}, [still_failed])
+        persisted = self.service.read_feed_source_cache()[source_fixture()["id"]]
+
+        xml = b"""<rss><channel>
+            <item><title>Recovered first</title><link>https://example.com/first</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+            <item><title>Recovered second</title><link>https://example.com/second</link><pubDate>2026-08-02T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)) as get:
+            recovered = self.service.fetch_source(source_fixture(), persisted)
+        self.assertNotIn("If-None-Match", get.call_args.kwargs["headers"])
+        self.assertNotIn("If-Modified-Since", get.call_args.kwargs["headers"])
+        self.assertTrue(recovered["ok"])
+        self.assertEqual([article["title"] for article in recovered["articles"]], ["Recovered first", "Recovered second"])
+
+    def test_invalid_preferred_date_falls_through_to_valid_candidate(self):
+        xml = b"""<rss><channel><item>
+            <title>Fallback date</title><link>https://example.com/fallback</link>
+            <pubDate>not a date</pubDate><published>2026-08-03T00:00:00Z</published>
+        </item></channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source_fixture())
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["articles"][0]["title"], "Fallback date")
+        self.assertEqual(result["diagnostics"]["invalid_date"], 0)
+
+    def test_invalid_sibling_does_not_discard_valid_sibling(self):
+        xml = b"""<rss><channel>
+            <item><title>Invalid</title><link>https://example.com/invalid</link><pubDate>bad</pubDate></item>
+            <item><title>Valid</title><link>https://example.com/valid</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source_fixture())
+        self.assertTrue(result["ok"])
+        self.assertEqual([article["title"] for article in result["articles"]], ["Valid"])
+        self.assertEqual(result["diagnostics"]["invalid_date"], 1)
+
+    def test_overflowing_date_does_not_discard_valid_sibling(self):
+        xml = b"""<rss><channel>
+            <item><title>Overflow</title><link>https://example.com/overflow</link><pubDate>0001-01-01T00:00:00+23:59</pubDate></item>
+            <item><title>Valid</title><link>https://example.com/valid</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source_fixture())
+        self.assertTrue(result["ok"])
+        self.assertEqual([article["title"] for article in result["articles"]], ["Valid"])
+        self.assertEqual(result["diagnostics"]["invalid_date"], 1)
+
+    def test_all_unusable_entries_fail_and_reuse_cached_snapshot(self):
+        xml = b"""<rss><channel><item>
+            <title>Undated</title><link>https://example.com/undated</link>
+        </item></channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source_fixture(), self.cache_entry())
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["used_stale_cache"])
+        self.assertEqual(result["articles"][0]["id"], "article-1")
+        self.assertEqual(result["diagnostics"]["missing_date"], 1)
+
+    def test_more_than_one_thousand_entries_fails_explicitly(self):
+        items = b"".join(
+            f"<item><title>Item {index}</title><link>https://example.com/{index}</link>"
+            f"<pubDate>2026-08-03T00:00:00Z</pubDate></item>".encode("ascii")
+            for index in range(1001)
+        )
+        xml = b"<rss><channel>" + items + b"</channel></rss>"
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source_fixture())
+        self.assertFalse(result["ok"])
+        self.assertIn("more than 1000", result["message"])
+        self.assertEqual(result["diagnostics"]["total"], 1001)
+
+    def test_ingestion_diagnostics_distinguish_rejection_categories(self):
+        xml = b"""<rss><channel>
+            <item><title>Accepted</title><link>https://example.com/accepted</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+            <item><title>Missing date</title><link>https://example.com/missing</link></item>
+            <item><title>Invalid date</title><link>https://example.com/invalid</link><pubDate>bad</pubDate></item>
+            <item><link>https://example.com/no-title</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        with mock.patch.object(self.service.http, "get", return_value=self.feed_response(xml)):
+            result = self.service.fetch_source(source_fixture())
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            result["diagnostics"],
+            {
+                "total": 4,
+                "accepted": 1,
+                "missing_date": 1,
+                "invalid_date": 1,
+                "missing_title_or_link": 1,
+                "future_date": 0,
+                "non_news": 0,
+            },
         )
 
 
@@ -119,7 +316,7 @@ class FeedFallbackSchemaTests(ServiceTestCase):
             mock.patch.object(self.service, "read_feed_source_cache", return_value={}),
             mock.patch.object(self.service, "fetch_source", return_value=failure),
             mock.patch.object(self.service, "update_feed_source_cache"),
-            mock.patch.object(self.service.repository, "archive_article_count", return_value=0),
+            mock.patch.object(self.service.repository, "history_article_count", return_value=0),
             mock.patch.object(self.service, "write_cache") as write_cache,
         ):
             result = self.service.refresh_feed(incompatible)
@@ -135,6 +332,76 @@ class FeedFallbackSchemaTests(ServiceTestCase):
 
 
 class ThumbnailPipelineTests(ServiceTestCase):
+    def test_stale_negative_thumbnail_cache_is_retried(self):
+        article = {**cached_article(), "_thumbnail_candidate": "https://cdn.example/image.jpg"}
+        self.service.write_image_index({
+            "schema_version": 1,
+            "entries": {
+                article["url"]: {
+                    "status": "miss",
+                    "checked_at": time.time() - THUMBNAIL_NEGATIVE_TTL_SECONDS - 1,
+                },
+            },
+        })
+        with (
+            mock.patch.object(self.service, "_fetch_thumbnail_asset", return_value="") as fetch_asset,
+            mock.patch.object(self.service, "fetch_page_image", return_value=""),
+        ):
+            self.service.enrich_missing_images([article])
+        self.assertEqual(fetch_asset.call_args_list[0].args[0], "https://cdn.example/image.jpg")
+
+    def test_enrichment_prioritizes_newest_articles_across_source_order(self):
+        articles = [
+            {**cached_article(), "url": "https://example.com/old", "published_at": "2026-07-01T00:00:00+00:00", "_thumbnail_candidate": "old"},
+            {**cached_article(), "id": "article-2", "url": "https://example.com/new", "published_at": "2026-07-30T00:00:00+00:00", "_thumbnail_candidate": "new"},
+        ]
+        with (
+            mock.patch.object(self.service, "apply_cached_images", return_value=articles),
+            mock.patch.object(self.service, "_fetch_thumbnail_asset", return_value="") as fetch_asset,
+            mock.patch.object(self.service, "fetch_page_image", return_value=""),
+        ):
+            self.service.enrich_missing_images(articles)
+        self.assertEqual(
+            [call.args[0] for call in fetch_asset.call_args_list if call.args[0]],
+            ["new", "old"],
+        )
+
+    def test_enrichment_keeps_running_thumbnail_that_finishes_after_batch_wait(self):
+        article = cached_article()
+
+        def fetch_and_store(*_args):
+            return store_thumbnail(
+                self.service.paths.thumbnail_dir,
+                validate_thumbnail_bytes(b"\xff\xd8\xfflate", "image/jpeg"),
+            )
+
+        def report_all_as_pending(futures, **_kwargs):
+            return set(), set(futures)
+
+        with (
+            mock.patch.object(self.service, "apply_cached_images", return_value=[article]),
+            mock.patch.object(self.service, "_fetch_thumbnail_asset", side_effect=fetch_and_store),
+            mock.patch("cg_signal.feeds.concurrent.futures.wait", side_effect=report_all_as_pending),
+        ):
+            self.service.enrich_missing_images([article])
+
+        reference = article["image"]
+        self.assertRegex(reference, r"^thumbnails/[0-9a-f]{64}\.jpg$")
+        self.assertEqual(
+            self.service.read_image_index()["entries"][article["url"]]["image"],
+            reference,
+        )
+
+    def test_cached_cluster_uses_image_fetched_from_related_member(self):
+        primary = cached_article()
+        primary["related"] = [{"url": "https://example.com/related"}]
+        generated_at = "2026-08-28T00:00:00+00:00"
+        self.service.write_cache({"generated_at": generated_at, "articles": [primary], "thumbnails_refreshing": True})
+        image = store_thumbnail(self.service.paths.thumbnail_dir, b"\x89PNG\r\n\x1a\nmember", "image/png")
+        member = {"url": "https://example.com/related", "image": image}
+        self.service.update_cached_thumbnail_images([member], generated_at)
+        self.assertEqual(self.service.read_cache()["articles"][0]["image"], image)
+
     def test_rss_candidate_is_fetched_and_stored_as_app_owned_reference(self):
         article = {**cached_article(), "_thumbnail_candidate": "https://cdn.example/image.jpg"}
         headers = Message()
@@ -149,6 +416,66 @@ class ThumbnailPipelineTests(ServiceTestCase):
                 self.service.paths.thumbnail_dir, article["image"]
             )
         )
+
+    def test_enrichment_replaces_oldest_asset_when_store_is_full(self):
+        entries = {}
+        old_paths = []
+        for index in range(2):
+            article_url = f"https://example.com/old-{index}"
+            reference = store_thumbnail(
+                self.service.paths.thumbnail_dir,
+                b"\x89PNG\r\n\x1a\n" + bytes([index]) * 8,
+                "image/png",
+                expected_anchor=self.service.paths.thumbnail_anchor,
+                max_files=2,
+                max_bytes=128,
+            )
+            old_path = self.service.paths.thumbnail_dir / Path(reference).name
+            old_paths.append(old_path)
+            entries[article_url] = {
+                "status": "ok",
+                "image": reference,
+                "checked_at": time.time(),
+            }
+        old_paths[0].touch()
+        old_paths[1].touch()
+        self.service.write_image_index({"schema_version": 1, "entries": entries})
+
+        article = {
+            **cached_article(),
+            "id": "new",
+            "url": "https://example.com/new",
+            "published_at": "2026-08-31T00:00:00+00:00",
+            "_thumbnail_candidate": "https://cdn.example/new.png",
+        }
+        headers = Message()
+        headers["Content-Type"] = "image/png"
+        response = SafeHttpResponse(
+            200, headers, b"\x89PNG\r\n\x1a\nnew-image", article["_thumbnail_candidate"]
+        )
+        real_store = store_thumbnail
+
+        def constrained_store(root, thumbnail, mime_type=None, **kwargs):
+            return real_store(
+                root,
+                thumbnail,
+                mime_type,
+                expected_anchor=kwargs.get("expected_anchor"),
+                max_files=2,
+                max_bytes=128,
+            )
+
+        with (
+            mock.patch.object(self.service.http, "get", return_value=response),
+            mock.patch("cg_signal.feeds.store_thumbnail", side_effect=constrained_store),
+        ):
+            self.service.enrich_missing_images([article])
+
+        current_index = self.service.read_image_index()["entries"]
+        self.assertRegex(article["image"], r"^thumbnails/[0-9a-f]{64}\.png$")
+        self.assertEqual(current_index[article["url"]]["image"], article["image"])
+        self.assertEqual(len(list(self.service.paths.thumbnail_dir.glob("*.png"))), 2)
+        self.assertEqual(sum(url in current_index for url in entries), 1)
 
     def test_page_og_candidate_is_fetched_only_after_rss_candidate_fails(self):
         article = {**cached_article(), "_thumbnail_candidate": "https://cdn.example/bad.gif"}
@@ -183,7 +510,7 @@ class ThumbnailPipelineTests(ServiceTestCase):
             mock.patch.object(self.service, "update_feed_source_cache"),
             mock.patch.object(self.service, "apply_cached_images", return_value=[article]),
             mock.patch("cg_signal.feeds.cluster_articles", return_value=[article]),
-            mock.patch.object(self.service.repository, "archive_articles", return_value=1),
+            mock.patch.object(self.service.repository, "record_articles", return_value=1),
             mock.patch.object(self.service, "write_cache") as write_cache,
             mock.patch.object(self.service, "schedule_thumbnail_enrichment", return_value=True) as schedule,
             mock.patch.object(self.service, "enrich_missing_images") as enrich,
@@ -218,7 +545,7 @@ class ThumbnailPipelineTests(ServiceTestCase):
         self.assertEqual(written["articles"], [article])
         self.assertFalse(written["thumbnails_refreshing"])
 
-    def test_thumbnail_worker_clears_state_after_enrichment_failure(self):
+    def test_thumbnail_worker_reports_failure_after_clearing_desktop_state(self):
         article, generated_at = cached_article(), "2026-07-30T00:00:00+00:00"
         cached = {"generated_at": generated_at, "articles": [article], "thumbnails_refreshing": True}
         self.service._thumbnail_pending = ([article], generated_at)
@@ -231,6 +558,7 @@ class ThumbnailPipelineTests(ServiceTestCase):
             self.service._thumbnail_worker()
         written = write_cache.call_args.args[0]
         self.assertFalse(written["thumbnails_refreshing"])
+        self.assertFalse(self.service.wait_for_thumbnail_refresh())
 
 
 if __name__ == "__main__":

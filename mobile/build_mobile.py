@@ -17,6 +17,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from cg_signal.article_policy import article_is_publishable  # noqa: E402
+from mobile.catalog_records import write_catalog_records  # noqa: E402
 from cg_signal.thumbnails import (  # noqa: E402
     canonical_thumbnail_reference,
     read_verified_thumbnail,
@@ -25,10 +27,16 @@ from cg_signal.thumbnails import (  # noqa: E402
 SITE_DIR = Path(__file__).resolve().parent / "site"
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "dist"
 MOBILE_HISTORY_DAYS = 100
+BRIEFING_WINDOW = timedelta(hours=72)
+BRIEFING_EXCERPT_LENGTH = 200
 MAX_MOBILE_ARTICLES = 1500
 MAX_MOBILE_SOURCES = 300
 MAX_MOBILE_UNAVAILABLE_SOURCES = 300
-MAX_MOBILE_THUMBNAILS = 500
+MOBILE_THUMBNAIL_WAIT_SECONDS = 180
+# Keep the published artifact bounded.  Select assets in publication order so
+# the newest cards keep their images when the byte budget is reached; the
+# browser still transfers them lazily as cards enter view.
+MAX_MOBILE_THUMBNAILS = MAX_MOBILE_ARTICLES
 MAX_MOBILE_THUMBNAIL_BYTES = 64_000_000
 
 ARTICLE_FIELDS = (
@@ -218,13 +226,14 @@ def sanitize_article(value: Any) -> dict[str, Any]:
     }
 
 
-def sanitize_feed(payload: Any) -> dict[str, Any]:
+def sanitize_feed(payload: Any, *, now: datetime | None = None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("Feed payload must be an object.")
     articles = []
+    reference_time = now or datetime.now(timezone.utc)
     for article in payload.get("articles", []) if isinstance(payload.get("articles", []), list) else []:
         sanitized = sanitize_article(article)
-        if sanitized:
+        if sanitized and article_is_publishable(sanitized, now=reference_time):
             articles.append(sanitized)
     # Keep output deterministic and within the shared browser validator's
     # bounded article count.  Preserve source order so repeated builds agree.
@@ -241,7 +250,12 @@ def sanitize_feed(payload: Any) -> dict[str, Any]:
         accent = bounded_string(source.get("accent"), maximum=100)
         if source_id is None or name is None or site is None:
             continue
-        sources.append({"id": source_id, "name": name, "site": site, "accent": accent or "", "ok": source.get("ok") is True, "count": safe_count(source.get("count", 0))})
+        sources.append({
+            "id": source_id, "name": name, "site": site, "accent": accent or "",
+            "ok": source.get("ok") is True, "count": safe_count(source.get("count", 0)),
+            "used_stale_cache": source.get("used_stale_cache") is True,
+            "last_success_at": bounded_string(source.get("last_success_at"), maximum=128) or "",
+        })
     sources = sources[:MAX_SOURCES]
     warning_sources = [
         source.strip()[:100]
@@ -255,10 +269,10 @@ def sanitize_feed(payload: Any) -> dict[str, Any]:
                 warning_sources.append(source_name)
     try:
         feed_schema_version = int(
-            payload.get("feed_schema_version", payload.get("schema_version", 1)) or 1
+            payload.get("feed_schema_version", payload.get("schema_version", 2)) or 2
         )
     except (TypeError, ValueError):
-        feed_schema_version = 1
+        feed_schema_version = 2
     try:
         classification_revision = int(
             payload.get(
@@ -277,6 +291,8 @@ def sanitize_feed(payload: Any) -> dict[str, Any]:
         "classification_version": classification_revision,
         "generated_at": bounded_string(payload.get("generated_at"), required=True, maximum=128)
         or datetime.now(timezone.utc).isoformat(),
+        "newest_article_at": max(articles, key=lambda article: parsed_datetime(article["published_at"]))["published_at"],
+        "thumbnails_incomplete": payload.get("thumbnails_incomplete") is True,
         "unique_count": len(articles),
         "duplicates_collapsed": safe_count(payload.get("duplicates_collapsed", 0)),
         "carried_forward_count": safe_count(payload.get("carried_forward_count", 0)),
@@ -292,6 +308,41 @@ def parsed_datetime(value: Any) -> datetime | None:
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return None
+
+
+def briefing_window(timestamp: Any) -> tuple[datetime, datetime]:
+    generated = parsed_datetime(timestamp)
+    if generated is None:
+        raise ValueError("The briefing needs a valid feed timestamp.")
+    try:
+        generated = generated.astimezone(timezone.utc)
+        return generated, generated - BRIEFING_WINDOW
+    except OverflowError as exc:
+        raise ValueError("The briefing needs a valid feed timestamp.") from exc
+
+
+def briefing_snapshot(public_feed: dict[str, Any]) -> dict[str, Any]:
+    """Project the final public feed into the morning task's publication window."""
+    generated, window_start = briefing_window(public_feed["generated_at"])
+    recent = []
+    for article in public_feed["articles"]:
+        published = parsed_datetime(article["published_at"])
+        if published is not None and window_start <= published <= generated:
+            recent.append((published, {
+                **allow_fields(article, ("id", "title", "url", "source", "published_at")),
+                "excerpt": article["summary"][:BRIEFING_EXCERPT_LENGTH],
+                "related": [allow_fields(item, RELATED_FIELDS) for item in article["related"]],
+            }))
+    recent.sort(key=lambda item: item[0], reverse=True)
+    return {
+        "schema_version": 1,
+        "generated_at": public_feed["generated_at"],
+        "window_start": window_start.isoformat(),
+        "feed_article_count": len(public_feed["articles"]),
+        "article_count": len(recent),
+        "unavailable_sources": public_feed["unavailable_sources"],
+        "articles": [article for _, article in recent],
+    }
 
 
 def article_urls(article: dict[str, Any]) -> set[str]:
@@ -311,9 +362,9 @@ def merge_feed_history(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Retain a bounded public history when a feed rotates or briefly fails."""
-    current = sanitize_feed(current_payload)
+    current = sanitize_feed(current_payload, now=now)
     try:
-        previous = sanitize_feed(previous_payload)
+        previous = sanitize_feed(previous_payload, now=now)
     except ValueError:
         return current
     if previous["feed_schema_version"] != current["feed_schema_version"]:
@@ -383,6 +434,7 @@ def merge_feed_history(
 
     return {
         **current,
+        "newest_article_at": merged_articles[0]["published_at"],
         "unique_count": len(merged_articles),
         "carried_forward_count": len(carried_ids.intersection(retained_ids)),
         "articles": merged_articles,
@@ -413,8 +465,16 @@ def gather_feed(request_cache_dir: Path | None = None) -> dict[str, Any]:
         service = FeedService(paths)
         payload = service.build_feed(force=True)
         if payload.get("thumbnails_refreshing"):
-            service.wait_for_thumbnail_refresh()
-            return service.read_cache() or payload
+            completed = service.wait_for_thumbnail_refresh(
+                timeout_seconds=MOBILE_THUMBNAIL_WAIT_SECONDS,
+            )
+            refreshed = service.read_cache()
+            if completed and refreshed and not refreshed.get("thumbnails_refreshing"):
+                return refreshed
+            # Text is the primary signal. A failed or slow optional image pass
+            # must not keep the previous deployment's articles frozen in place.
+            print("Thumbnail enrichment incomplete; publishing current articles with available images.", file=sys.stderr)
+            return {**payload, "thumbnails_incomplete": True}
         return payload
 
 
@@ -431,7 +491,7 @@ def bundle_thumbnails(
     if thumbnail_root is not None:
         trusted_thumbnail_root = validate_thumbnail_root(thumbnail_root, thumbnail_anchor)
     sanitized = sanitize_feed(payload)
-    rewritten_articles = []
+    rewritten_articles = [dict(article) for article in sanitized["articles"]]
     copied: set[str] = set()
     total_bytes = 0
     destination = output / "thumbnails"
@@ -441,8 +501,17 @@ def bundle_thumbnails(
         else:
             destination.unlink()
     destination.mkdir(parents=True, exist_ok=True)
-    for article in sanitized["articles"]:
-        rewritten = dict(article)
+    # The feed is normally newest-first, but make the retention policy
+    # explicit so a malformed or hand-built payload cannot spend the budget on
+    # older cards before the stories users see first.
+    ordered_indices = sorted(
+        range(len(rewritten_articles)),
+        key=lambda index: parsed_datetime(rewritten_articles[index].get("published_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    for index in ordered_indices:
+        rewritten = rewritten_articles[index]
         reference = canonical_thumbnail_reference(rewritten.get("image", ""))
         verified = (
             read_verified_thumbnail(
@@ -468,7 +537,6 @@ def bundle_thumbnails(
                 total_bytes += len(verified.body)
         if rewritten.get("image") and reference not in copied:
             rewritten["image"] = ""
-        rewritten_articles.append(rewritten)
     sanitized["articles"] = rewritten_articles
     return sanitized
 
@@ -480,10 +548,17 @@ def build_site(
     thumbnail_root: Path | None = None,
     thumbnail_anchor: Path | None = None,
 ) -> Path:
+    if "generated_at" in payload:
+        supplied = bounded_string(payload["generated_at"], required=True, maximum=128)
+        generated, _ = briefing_window(supplied)
+    else:
+        generated = datetime.now(timezone.utc)
+    payload = {**payload, "generated_at": generated.isoformat()}
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
-    shutil.copy2(PROJECT_ROOT / "static" / "domain.mjs", output / "domain.mjs")
+    for module in ("domain.mjs", "mobile-view.mjs"):
+        shutil.copy2(PROJECT_ROOT / "static" / module, output / module)
     for icon_name in ("favicon.ico", "icon-180.png", "icon-192.png", "icon-512.png"):
         shutil.copy2(PROJECT_ROOT / "static" / icon_name, output / icon_name)
     (output / ".nojekyll").write_text("", encoding="utf-8")
@@ -493,8 +568,13 @@ def build_site(
         thumbnail_root,
         thumbnail_anchor=thumbnail_anchor,
     )
+    write_catalog_records(output, final_payload)
     (output / "feed.json").write_text(
         json.dumps(final_payload, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    (output / "briefing.json").write_text(
+        json.dumps(briefing_snapshot(final_payload), ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
     return output

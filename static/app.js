@@ -10,15 +10,27 @@ import {
   softwareGroup,
   articleCategories as articleSoftwareCategories,
   articleTopics,
-  matchesSearch as matchesSearchQuery,
+  facetCounts,
+  articleSourceIds,
+  displayedCoverage,
+  compileSearch,
   articleWithinPublicationWindow,
+  availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";
+const cloudMode = Boolean(document.querySelector('meta[name="cg-signal-cloud-desktop"]'));
+let cloudAdapter;
+const cloudApi = cloudMode ? import("./cloud-dashboard.mjs").then(({ cloudDashboard }) => {
+  cloudAdapter = cloudDashboard(showCloudSignIn);
+  return cloudAdapter;
+}) : null;
+let cloudSessionEnded = false;
 
 async function apiFetch(url, options = {}) {
+  if (cloudApi) return (await cloudApi).fetch(url, options, { savedIds: state.saved });
   const headers = new Headers(options.headers || {});
   headers.set("X-CG-Signal-Token", apiToken);
   return fetch(url, {
@@ -29,21 +41,23 @@ async function apiFetch(url, options = {}) {
 }
 
 const storageKeys = {
-  saved: "cg-signal:saved",
-  archiveRemoval: "cg-signal:archive-feature-removed",
   theme: "cg-signal:theme",
   layout: "cg-signal:layout",
   lane: "cg-signal:lane",
   software: "cg-signal:software",
   topics: "cg-signal:topics",
-  notes: "cg-signal:notes",
-  mutedSources: "cg-signal:muted-sources",
   lastVisit: "cg-signal:last-visit",
-  stateDirty: "cg-signal:state-dirty",
-  stateMigrated: "cg-signal:state-migrated",
   timeWindow: "cg-signal:time-window",
   sidebar: "cg-signal:sidebar",
 };
+
+const presentationStorageKeys = new Set(Object.values(storageKeys));
+for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+  const key = localStorage.key(index);
+  if (key?.startsWith("cg-signal:") && !presentationStorageKeys.has(key)) {
+    localStorage.removeItem(key);
+  }
+}
 
 const TIME_WINDOW_LABELS = {
   month: "This month",
@@ -56,11 +70,11 @@ const storedLane = localStorage.getItem(storageKeys.lane);
 const state = {
   payload: null,
   articles: [],
-  archiveArticles: [],
-  archiveTotal: 0,
-  archiveHasMore: false,
-  archiveLoading: false,
-  archiveRequestId: 0,
+  historyArticles: [],
+  historyTotal: 0,
+  historyHasMore: false,
+  historyLoading: false,
+  historyRequestId: 0,
   managedSources: [],
   activeSources: new Set(),
   lane: LANE_VALUES.has(storedLane) ? storedLane : "All",
@@ -68,9 +82,12 @@ const state = {
   topics: readFilterSet(storageKeys.topics),
   view: "all",
   search: "",
-  saved: readSet(storageKeys.saved),
-  notes: readObject(storageKeys.notes),
-  mutedSources: readSet(storageKeys.mutedSources),
+  userStateStatus: "loading",
+  userStateError: null,
+  userStateSaveStatus: "idle",
+  userStateSaveError: null,
+  saved: new Set(),
+  mutedSources: new Set(),
   layout: localStorage.getItem(storageKeys.layout) || "grid",
   timeWindow: Object.prototype.hasOwnProperty.call(TIME_WINDOW_LABELS, localStorage.getItem(storageKeys.timeWindow))
     ? localStorage.getItem(storageKeys.timeWindow)
@@ -81,24 +98,43 @@ const state = {
   knownArticleIds: new Set(),
   knownSourceIds: new Set(),
   firstFeedLoaded: false,
-  sessionCutoff: parseStoredDate(localStorage.getItem(storageKeys.lastVisit)),
+  sessionCutoff: cloudMode ? new Date(Date.now() - 86400000) : parseStoredDate(localStorage.getItem(storageKeys.lastVisit)),
   sessionStartedAt: new Date().toISOString(),
 };
 
+let snapshotWindowPreference = state.timeWindow;
+let snapshotWindowChosen = false;
+
+function recoverSnapshotWindow() {
+  if (cloudMode && !snapshotWindowChosen) {
+    state.timeWindow = availablePublicationWindow(state.articles, snapshotWindowPreference);
+  }
+}
+
 let stateSaveTimer = null;
-let noteSaveTimer = null;
+let stateSaveInFlight = false;
+let stateSaveGeneration = 0;
+let stateSaveCommittedGeneration = 0;
+let stateSaveDirty = false;
+let stateSaveSnapshot = null;
+const cloudBookmarksPending = new Map();
+let cloudNavigationPending = false;
+let cloudBookmarkFailureRevision = 0;
+let cloudSourceView;
+const cloudBookmarkKey = article => JSON.stringify([article.source_id, article.url]);
 let backgroundRefreshTimer = null;
 let feedRefreshWaitPending = false;
 let thumbnailRefreshWaitPending = false;
 let thumbnailRefreshRetryTimer = null;
 let thumbnailRefreshRetryDelay = 750;
-let archiveSearchTimer = null;
+let historySearchTimer = null;
 const THUMBNAIL_REFRESH_RETRY_MAX_MS = 10_000;
 
 const elements = {
   appShell: document.querySelector(".app-shell"),
   sidebarToggle: document.querySelector("#sidebar-toggle"),
   grid: document.querySelector("#story-grid"),
+  moreLatest: document.querySelector("#more-latest"),
   stories: document.querySelector("#stories"),
   empty: document.querySelector("#empty-state"),
   sourceFilters: document.querySelector("#source-filters"),
@@ -119,6 +155,9 @@ const elements = {
   refresh: document.querySelector("#refresh-button"),
   layout: document.querySelector("#layout-toggle"),
   notice: document.querySelector("#notice"),
+  userStateStatus: document.querySelector("#user-state-status"),
+  cloudBookmarkStatus: document.querySelector("#bookmark-toast"),
+  cloudHistoryScope: document.querySelector("#cloud-history-scope"),
   sortLabel: document.querySelector("#sort-label"),
   manageSources: document.querySelector("#manage-sources"),
   sourceManagerPanel: document.querySelector("#source-manager-panel"),
@@ -148,24 +187,6 @@ const sourceShortNames = {
   "unreal-engine": "UE",
   "blender-developers": "BL",
 };
-
-function readSet(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "[]");
-    return new Set(Array.isArray(value) ? value : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function readObject(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  } catch {
-    return {};
-  }
-}
 
 function parseStoredDate(value) {
   if (!value) return null;
@@ -200,65 +221,156 @@ function chooseSingleFilter(selected, value) {
   selected.add(value);
 }
 
-function saveSet(key, value) {
-  localStorage.setItem(key, JSON.stringify([...value].slice(-1500)));
+function userStateSnapshot() {
+  return {
+    saved: [...state.saved],
+    muted_sources: [...state.mutedSources],
+  };
 }
 
-function cacheUserState() {
-  saveSet(storageKeys.saved, state.saved);
-  localStorage.setItem(storageKeys.notes, JSON.stringify(state.notes));
-  saveSet(storageKeys.mutedSources, state.mutedSources);
+function userStateMutationAllowed() {
+  return userStateReady() && state.userStateSaveStatus !== "error";
+}
+
+function scheduleUserStateWrite(delay = 140) {
+  window.clearTimeout(stateSaveTimer);
+  stateSaveTimer = window.setTimeout(() => {
+    stateSaveTimer = null;
+    persistUserState();
+  }, delay);
 }
 
 async function persistUserState() {
-  cacheUserState();
+  if (!userStateReady() || stateSaveInFlight || !stateSaveDirty || !stateSaveSnapshot) return;
+  stateSaveInFlight = true;
+  const generation = stateSaveGeneration;
+  const snapshot = stateSaveSnapshot;
+  state.userStateSaveStatus = "saving";
+  state.userStateSaveError = null;
+  renderUserStateControls();
   try {
     const response = await apiFetch("/api/state", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        saved: [...state.saved],
-        archived: [],
-        notes: state.notes,
-        muted_sources: [...state.mutedSources],
-      }),
+      body: JSON.stringify(snapshot),
     });
     if (!response.ok) throw new Error(`State save failed (${response.status})`);
-    localStorage.setItem(storageKeys.stateDirty, "0");
-    localStorage.setItem(storageKeys.stateMigrated, "1");
+    if (stateSaveGeneration === generation) {
+      stateSaveCommittedGeneration = generation;
+      stateSaveDirty = false;
+      stateSaveSnapshot = null;
+      state.userStateSaveStatus = "idle";
+      state.userStateSaveError = null;
+    } else {
+      state.userStateSaveStatus = "pending";
+    }
   } catch (error) {
-    console.warn("CG Signal kept the latest state in this browser.", error);
+    state.userStateSaveError = error;
+    state.userStateSaveStatus = "error";
+    // Keep the latest generation and snapshot. Retry must send exactly this
+    // optimistic state, without rehydrating from an older server response.
+    console.warn("CG Signal could not save local state.", error);
+  } finally {
+    stateSaveInFlight = false;
+    renderUserStateControls();
+    if (stateSaveDirty && state.userStateSaveStatus !== "error") {
+      scheduleUserStateWrite(0);
+    }
   }
 }
 
 function queueUserStateSave() {
-  cacheUserState();
-  localStorage.setItem(storageKeys.stateDirty, "1");
   window.clearTimeout(stateSaveTimer);
-  stateSaveTimer = window.setTimeout(persistUserState, 140);
+  stateSaveTimer = null;
+  if (!userStateMutationAllowed()) return;
+  stateSaveGeneration += 1;
+  stateSaveDirty = stateSaveGeneration !== stateSaveCommittedGeneration;
+  stateSaveSnapshot = userStateSnapshot();
+  state.userStateSaveStatus = "pending";
+  state.userStateSaveError = null;
+  renderUserStateControls();
+  scheduleUserStateWrite();
 }
 
+function retryUserStateSave() {
+  if (!userStateReady() || stateSaveInFlight || !stateSaveDirty || !stateSaveSnapshot) return;
+  state.userStateSaveStatus = "pending";
+  state.userStateSaveError = null;
+  renderUserStateControls();
+  persistUserState();
+}
+
+let userStateRead = 0;
 async function loadUserState() {
+  const read = ++userStateRead;
+  state.userStateStatus = "loading";
+  state.userStateError = null;
+  window.clearTimeout(stateSaveTimer);
+  stateSaveTimer = null;
+  renderUserStateControls();
   try {
     const response = await apiFetch("/api/state");
     if (!response.ok) throw new Error(`State request failed (${response.status})`);
     const stored = await response.json();
-    const mergeLocal = localStorage.getItem(storageKeys.stateMigrated) !== "1"
-      || localStorage.getItem(storageKeys.stateDirty) === "1";
-    state.saved = new Set(mergeLocal ? [...state.saved, ...(stored.saved || [])] : (stored.saved || []));
-    state.notes = mergeLocal ? { ...(stored.notes || {}), ...state.notes } : (stored.notes || {});
-    state.mutedSources = new Set(mergeLocal
-      ? [...state.mutedSources, ...(stored.muted_sources || [])]
-      : (stored.muted_sources || []));
-    const needsArchiveRemoval = localStorage.getItem(storageKeys.archiveRemoval) !== "1"
-      || (stored.archived || []).length > 0;
-    localStorage.removeItem("cg-signal:archived");
-    if (mergeLocal || needsArchiveRemoval) await persistUserState();
-    localStorage.setItem(storageKeys.archiveRemoval, "1");
-    localStorage.setItem(storageKeys.stateMigrated, "1");
-    cacheUserState();
+    if (cloudSessionEnded || read !== userStateRead) return;
+    if (cloudMode && !state.payload && stored.libraryOnly) updateDashboard(stored.libraryOnly);
+    if (cloudMode) syncCloudBookmarks();
+    else state.saved = new Set(Array.isArray(stored.saved) ? stored.saved : []);
+    state.mutedSources = new Set(Array.isArray(stored.muted_sources) ? stored.muted_sources : []);
+    state.userStateStatus = "ready";
+    state.userStateError = null;
+    if (state.payload) {
+      renderSources(state.payload.sources || []);
+      render();
+      // History may have been selected before either independent response.
+      // Requery on saved-state arrival even if Latest has not loaded.
+      if (cloudMode && usesHistoryView()) await loadHistory();
+    }
+    else renderUserStateControls();
   } catch (error) {
-    console.warn("CG Signal is using browser state until the local store is available.", error);
+    if (cloudSessionEnded || read !== userStateRead) return;
+    state.userStateStatus = "error";
+    state.userStateError = error;
+    console.warn("CG Signal could not load local state.", error);
+    renderUserStateControls();
+  }
+}
+
+function userStateReady() {
+  return state.userStateStatus === "ready";
+}
+
+function renderUserStateControls() {
+  const unavailable = !userStateMutationAllowed();
+  document.querySelectorAll("[data-save-id], [data-source-action]").forEach((control) => {
+    const disabled = unavailable || control.hasAttribute("data-save-unavailable") || cloudBookmarksPending.has(control.dataset.cloudBookmark);
+    control.disabled = disabled;
+    control.setAttribute("aria-disabled", String(disabled));
+  });
+  document.querySelectorAll("#reset-sources, [data-view='saved']").forEach((control) => {
+    const feedUnavailable = !state.payload;
+    const disabled = unavailable || feedUnavailable;
+    control.disabled = disabled;
+    control.setAttribute("aria-disabled", String(disabled));
+  });
+  if (!elements.userStateStatus) return;
+  const saving = state.userStateSaveStatus === "pending" || state.userStateSaveStatus === "saving";
+  elements.userStateStatus.setAttribute("aria-busy", String(state.userStateStatus === "loading" || saving));
+  if (state.userStateStatus === "loading") {
+    elements.userStateStatus.hidden = false;
+    elements.userStateStatus.innerHTML = "<strong>Loading saved stories and source preferences…</strong>";
+  } else if (state.userStateStatus === "error") {
+    elements.userStateStatus.hidden = false;
+    elements.userStateStatus.innerHTML = "<strong>Saved stories and source preferences are unavailable.</strong> <span>Retry to enable saving and source controls.</span> <button type=\"button\" data-retry-user-state>Retry</button>";
+  } else if (state.userStateSaveStatus === "error") {
+    elements.userStateStatus.hidden = false;
+    elements.userStateStatus.innerHTML = "<strong>Changes not saved.</strong> <span>Your latest saved/source changes are still local.</span> <button type=\"button\" data-retry-user-state-save>Retry save</button>";
+  } else if (saving) {
+    elements.userStateStatus.hidden = false;
+    elements.userStateStatus.innerHTML = "<strong>Saving changes…</strong>";
+  } else {
+    elements.userStateStatus.hidden = true;
+    elements.userStateStatus.textContent = "";
   }
 }
 
@@ -280,10 +392,11 @@ function safeUrl(value = "") {
   }
 }
 
+const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
 function relativeTime(value) {
   const date = new Date(value);
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const intervals = [
     ["year", 31536000],
     ["month", 2592000],
@@ -294,7 +407,7 @@ function relativeTime(value) {
   ];
   for (const [unit, size] of intervals) {
     if (Math.abs(seconds) >= size || unit === "minute") {
-      return formatter.format(Math.round(seconds / size), unit);
+      return relativeFormatter.format(Math.round(seconds / size), unit);
     }
   }
   return "just now";
@@ -314,7 +427,7 @@ function chronologicalSort(left, right) {
 function safeImageUrl(value = "") {
   if (typeof value !== "string" || value === "" || !thumbnailReferenceIsValid(value)) return "#";
   try {
-    const url = new URL(value, document.baseURI);
+    const url = new URL(cloudMode ? `/${value}` : value, document.baseURI);
     if (url.origin !== window.location.origin) return "#";
     return url.href;
   } catch {
@@ -339,6 +452,7 @@ function articleMonthLabel(article) {
 }
 
 function matchesSource(article) {
+  if (cloudMode && article.ai_group_lead) return state.activeSources.has(article.source_id) && !state.mutedSources.has(article.source_id);
   return article.sources.some(
     (source) => state.activeSources.has(source.id) && !state.mutedSources.has(source.id),
   );
@@ -349,57 +463,51 @@ function articleIsNew(article) {
     && new Date(article.published_at).getTime() > state.sessionCutoff.getTime();
 }
 
-function matchesSearch(article, query) {
-  return matchesSearchQuery(article, query, {
-    extraText: state.notes[article.id] || "",
-    isStatus: (item, value) => ({
-      saved: state.saved.has(item.id),
-      library: state.saved.has(item.id),
-      new: articleIsNew(item),
-    })[value] || false,
-  });
+function desktopStatusMatches(article, value) {
+  if (value === "new") return articleIsNew(article);
+  return (value === "saved" || value === "library") && state.saved.has(article.id);
 }
 
-function latestPool() {
-  const query = state.search;
-  return state.articles.filter((article) => {
-    if (!articleWithinTimeWindow(article)) return false;
+function latestPool(inWindow) {
+  const searchMatches = compileSearch(state.search, { isStatus: desktopStatusMatches });
+  const matching = inWindow.filter((article) => {
     if (!matchesSource(article)) return false;
     if (state.lane !== "All" && (article.lane || "Tech & Development") !== state.lane) return false;
-    return matchesSearch(article, query);
-  }).sort(chronologicalSort);
+    return searchMatches(article);
+  });
+  return matching;
 }
 
 function productionTopicsActive() {
   return state.software.size === 1 && state.software.has("Production techniques");
 }
 
-function matchesSelection(values, selected) {
-  return selected.size === 0 || values.some((value) => selected.has(value));
+function matchesSelection(article, selected, valuesForArticle) {
+  return selected.size === 0 || valuesForArticle(article).some(value => selected.has(value));
 }
 
 function matchesSoftware(article) {
-  return matchesSelection(articleSoftwareCategories(article), state.software);
+  return matchesSelection(article, state.software, articleSoftwareCategories);
 }
 
 function matchesTopics(article) {
-  return matchesSelection(articleTopics(article), state.topics);
+  return matchesSelection(article, state.topics, articleTopics);
 }
 
 function applyFacetFilters(articles) {
   return articles.filter((article) => matchesSoftware(article) && matchesTopics(article));
 }
 
-function usesArchiveView() {
+function usesHistoryView() {
   return state.view === "history" || state.view === "saved";
 }
 
-function archiveViewQuery() {
+function historyViewQuery() {
   const status = state.view === "saved" ? "#is:saved" : "";
   return [state.search.trim(), status].filter(Boolean).join(" ");
 }
 
-function archiveSourceFilter() {
+function historySourceFilter() {
   const enabledIds = (state.payload?.sources || []).map((source) => source.id);
   const selectedIds = enabledIds.filter(
     (sourceId) => state.activeSources.has(sourceId) && !state.mutedSources.has(sourceId),
@@ -408,70 +516,73 @@ function archiveSourceFilter() {
   return selectedIds.length ? selectedIds : ["__none__"];
 }
 
-async function loadArchive({ append = false } = {}) {
-  if (!state.payload || !usesArchiveView()) return;
-  const requestId = ++state.archiveRequestId;
-  const offset = append ? state.archiveArticles.length : 0;
+async function loadHistory({ append = false } = {}) {
+  if (!state.payload || !usesHistoryView()) return;
+  const requestId = ++state.historyRequestId;
+  const offset = append ? state.historyArticles.length : 0;
   if (!append) {
-    state.archiveArticles = [];
-    state.archiveTotal = 0;
-    state.archiveHasMore = false;
+    state.historyArticles = [];
+    state.historyTotal = 0;
+    state.historyHasMore = false;
   }
-  state.archiveLoading = true;
+  state.historyLoading = true;
   render();
   const parameters = new URLSearchParams({
-    q: archiveViewQuery(),
+    q: historyViewQuery(),
     lane: state.lane,
     limit: "60",
     offset: String(offset),
   });
-  const sourceIds = archiveSourceFilter();
+  const sourceIds = historySourceFilter();
   if (sourceIds.length) parameters.set("sources", sourceIds.join(","));
   if (state.sessionCutoff) parameters.set("new_after", state.sessionCutoff.toISOString());
   try {
-    const response = await apiFetch(`/api/archive?${parameters}`);
+    const response = await apiFetch(`/api/history?${parameters}`);
     const payload = await response.json();
-    if (!response.ok || payload.error) throw new Error(payload.detail || payload.error || `Archive request failed (${response.status})`);
-    if (requestId !== state.archiveRequestId) return;
-    state.archiveArticles = append
-      ? [...state.archiveArticles, ...(payload.articles || [])]
+    if (!response.ok || payload.error) throw new Error(payload.detail || payload.error || `History request failed (${response.status})`);
+    if (requestId !== state.historyRequestId) return;
+    state.historyArticles = append
+      ? [...state.historyArticles, ...(payload.articles || [])]
       : (payload.articles || []);
-    state.archiveTotal = payload.total || 0;
-    state.archiveHasMore = Boolean(payload.has_more);
-    if (elements.historyCount) elements.historyCount.textContent = payload.archive_count ?? state.archiveTotal;
+    state.historyTotal = payload.total || 0;
+    state.historyHasMore = Boolean(payload.has_more);
+    if (elements.historyCount) elements.historyCount.textContent = payload.history_count ?? state.historyTotal;
   } catch (error) {
-    if (requestId !== state.archiveRequestId) return;
+    if (requestId !== state.historyRequestId) return;
     elements.notice.textContent = `Article history could not be searched. ${error.message}`;
     elements.notice.hidden = false;
   } finally {
-    if (requestId === state.archiveRequestId) {
-      state.archiveLoading = false;
+    if (requestId === state.historyRequestId) {
+      state.historyLoading = false;
       render();
     }
   }
 }
 
-function filteredArticles() {
+function groupedCards(rows) {
+  if (!cloudMode) return rows;
+  const ids = new Set(rows.map(row => row.id));
+  return rows.filter(row => !row.ai_grouped_into || !ids.has(row.ai_grouped_into));
+}
+
+function groupedFacets(rows, values) {
+  if (!cloudMode) return facetCounts(rows, values);
+  const groups = new Map();
+  for (const row of rows) {
+    const id = row.ai_grouped_into || row.id;
+    if (!groups.has(id)) groups.set(id, new Set());
+    for (const value of values(row)) groups.get(id).add(value);
+  }
+  return facetCounts([...groups.values()], names => names);
+}
+
+function filteredArticles(pool) {
   if (state.view === "all") {
-    return applyFacetFilters(latestPool());
+    const matching = applyFacetFilters(pool);
+    return groupedCards(matching).map(article => cloudMode ? displayedCoverage(article, state.mutedSources) : article);
   }
-
-  if (usesArchiveView()) {
-    return state.archiveArticles.filter((article) => {
-      if (state.view === "saved" && !state.saved.has(article.id)) return false;
-      return true;
-    });
-  }
-
-  const query = state.search;
-  return state.articles.filter((article) => {
-    if (!matchesSource(article)) return false;
-    if (state.lane !== "All" && (article.lane || "Tech & Development") !== state.lane) return false;
-    if (state.view === "saved") {
-      if (!state.saved.has(article.id)) return false;
-    }
-    return matchesSearch(article, query);
-  });
+  if (state.view === "saved") return state.historyArticles.filter(article => state.saved.has(article.id));
+  return state.historyArticles;
 }
 
 function sourceStack(article) {
@@ -508,27 +619,22 @@ function sourcePreferenceMenu(article) {
   const sourceId = article.source_id || article.sources?.[0]?.id || "";
   if (!sourceId) return "";
   const muted = state.mutedSources.has(sourceId);
+  const stateUnavailable = !userStateMutationAllowed();
   return `
     <details class="source-menu">
       <summary aria-label="Source actions for ${escapeHtml(article.source)}" title="Source actions">•••</summary>
       <div class="source-menu-panel">
         <strong>${escapeHtml(article.source)}</strong>
-        <button type="button" data-source-action="${muted ? "restore" : "mute"}" data-preference-source="${escapeHtml(sourceId)}">${muted ? "Restore this source" : "Mute this source"}</button>
+        <button type="button" data-source-action="${muted ? "restore" : "mute"}" data-preference-source="${escapeHtml(sourceId)}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${muted ? "Restore this source" : "Mute this source"}</button>
       </div>
     </details>`;
 }
 
-function libraryNote(article) {
-  if (state.view !== "saved") return "";
-  return `
-    <div class="library-note">
-      <label for="note-${escapeHtml(article.id)}">Research note</label>
-      <textarea id="note-${escapeHtml(article.id)}" data-note-id="${escapeHtml(article.id)}" rows="2" maxlength="4000" placeholder="Why is this useful? Add a technique, takeaway, or next step…">${escapeHtml(state.notes[article.id] || "")}</textarea>
-    </div>`;
-}
-
 function storyCard(article) {
   const saved = state.saved.has(article.id);
+  const cloudBookmark = cloudMode ? cloudBookmarkKey(article) : "";
+  const cannotBookmark = cloudMode && article.cloud_bookmarkable === false && !saved;
+  const stateUnavailable = !userStateMutationAllowed() || cloudBookmarksPending.has(cloudBookmark) || cannotBookmark;
   const imageUrl = safeImageUrl(article.image);
   const image = imageUrl === "#" ? "" : `<img src="${escapeHtml(imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`;
   const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
@@ -566,11 +672,10 @@ function storyCard(article) {
         </h2>
         <p class="story-summary">${escapeHtml(trimSummary(article.summary))}</p>
         ${reasonMarkup}
-        ${libraryNote(article)}
         <div class="story-footer">
           <div class="source-stack">${sourceStack(article)}<span class="coverage-label">${coverage}</span></div>
           <div class="card-actions">
-            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}" aria-label="${saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}">${saved ? "★" : "☆"}</button>
+            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}"${cannotBookmark ? " data-save-unavailable" : ""}${cloudMode ? ` data-cloud-bookmark="${escapeHtml(cloudBookmark)}"` : ""} aria-label="${cannotBookmark ? "Bookmark not available for this story" : saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
             ${sourcePreferenceMenu(article)}
           </div>
         </div>
@@ -580,14 +685,15 @@ function storyCard(article) {
 }
 
 function newSinceDivider(count) {
-  return `<div class="new-since-divider" role="separator"><span>${count} new since your last visit</span></div>`;
+  const label = cloudMode ? "published in the last 24 hours" : "new since your last visit";
+  return `<div class="new-since-divider" role="separator"><span>${count} ${label}</span></div>`;
 }
 
-function latestStoryMarkup(visible) {
-  const newCount = visible.filter(articleIsNew).length;
-  let previousMonth = "";
+function latestStoryMarkup(visible, newCount, start = 0, end = visible.length) {
   const groupByMonth = state.timeWindow === "quarter" && state.view === "all";
-  return visible.map((article, index) => {
+  let previousMonth = groupByMonth && start ? articleMonthKey(visible[start - 1]) : "";
+  return visible.slice(start, end).map((article, offset) => {
+    const index = start + offset;
     const monthKey = groupByMonth ? articleMonthKey(article) : "";
     const monthDivider = monthKey && monthKey !== previousMonth
       ? `<div class="month-divider" role="separator"><span>${escapeHtml(articleMonthLabel(article))}</span></div>`
@@ -623,28 +729,18 @@ function libraryStoryMarkup(visible) {
     </section>`).join("");
 }
 
-function archiveControlsMarkup() {
-  if (!usesArchiveView()) return "";
-  if (state.archiveLoading && !state.archiveArticles.length) {
-    return `<div class="archive-loading" role="status"><span></span> Searching your local history…</div>`;
+function historyControlsMarkup() {
+  if (!usesHistoryView()) return "";
+  if (state.historyLoading && !state.historyArticles.length) {
+    return `<div class="history-loading" role="status"><span></span> ${cloudMode ? "Searching the snapshot…" : "Searching your local history…"}</div>`;
   }
-  if (!state.archiveHasMore && !state.archiveLoading) return "";
+  if (!state.historyHasMore && !state.historyLoading) return "";
   return `
-    <div class="archive-load-more">
-      <button type="button" data-load-more-archive ${state.archiveLoading ? "disabled" : ""}>
-        ${state.archiveLoading ? "Loading…" : `Load more · ${state.archiveArticles.length} of ${state.archiveTotal}`}
+    <div class="history-load-more">
+      <button type="button" data-load-more-history ${state.historyLoading ? "disabled" : ""}>
+        ${state.historyLoading ? "Loading…" : `Load more · ${state.historyArticles.length} of ${state.historyTotal}`}
       </button>
     </div>`;
-}
-
-function facetCounts(articles, valuesForArticle) {
-  const counts = new Map();
-  articles.forEach((article) => {
-    valuesForArticle(article).forEach((value) => {
-      counts.set(value, (counts.get(value) || 0) + 1);
-    });
-  });
-  return counts;
 }
 
 function orderedFacetCategories(counts, selected, order) {
@@ -668,16 +764,18 @@ function renderFacetButtons(element, kind, allLabel, allCount, categories, count
       color: colors[category] || "#d7ff57",
     })),
   ];
+  const focused = element.contains(document.activeElement) ? document.activeElement.dataset[kind] : undefined;
   element.innerHTML = buttons
     .map((button) => {
       const active = button.value === "All" ? selected.size === 0 : selected.has(button.value);
       return `
-        <button class="facet-button ${kind}-button${active ? " is-active" : ""}" type="button" data-${kind}="${escapeHtml(button.value)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(button.color)}">
+        <button class="facet-button ${kind}-button" type="button" data-${kind}="${escapeHtml(button.value)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(button.color)}">
           <span>${escapeHtml(button.label)}</span>
           <strong>${button.count}</strong>
         </button>`;
     })
     .join("");
+  if (focused !== undefined) element.querySelector(`[data-${kind}="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderFacetFilters(pool) {
@@ -691,8 +789,7 @@ function renderFacetFilters(pool) {
     persistFilterSet(storageKeys.topics, state.topics);
   }
 
-  const softwarePool = pool;
-  const softwareCounts = facetCounts(softwarePool, articleSoftwareCategories);
+  const softwareCounts = groupedFacets(pool, articleSoftwareCategories);
   SOFTWARE_GROUP_ORDER.forEach((category) => {
     if (!softwareCounts.has(category)) softwareCounts.set(category, 0);
   });
@@ -700,7 +797,7 @@ function renderFacetFilters(pool) {
     elements.softwareFilters,
     "software",
     "All categories",
-    softwarePool.length,
+    groupedCards(pool).length,
     orderedFacetCategories(softwareCounts, state.software, SOFTWARE_GROUP_ORDER),
     softwareCounts,
     state.software,
@@ -709,12 +806,12 @@ function renderFacetFilters(pool) {
   if (!showTopics) return;
 
   const topicPool = pool.filter(matchesSoftware);
-  const topicCounts = facetCounts(topicPool, articleTopics);
+  const topicCounts = groupedFacets(topicPool, articleTopics);
   renderFacetButtons(
     elements.topicFilters,
     "topic",
     "All techniques",
-    topicPool.length,
+    groupedCards(topicPool).length,
     orderedFacetCategories(topicCounts, state.topics, TOPIC_ORDER),
     topicCounts,
     state.topics,
@@ -722,11 +819,49 @@ function renderFacetFilters(pool) {
   );
 }
 
+// Keep filtering and counts over the whole feed, but only build cards the
+// reader approaches. Append, don't replace, so open details/focus survive.
+const LATEST_BATCH = 48;
+let latestRows = [], latestMounted = 0, latestNewCount = 0, latestContext = "";
+function appendLatest(end = latestMounted + LATEST_BATCH) {
+  if (state.view !== "all" || !state.payload || latestMounted >= latestRows.length) return;
+  end = Math.min(end, latestRows.length);
+  elements.grid.insertAdjacentHTML("beforeend", latestStoryMarkup(latestRows, latestNewCount, latestMounted, end));
+  latestMounted = end;
+  elements.moreLatest.hidden = end >= latestRows.length;
+}
+elements.moreLatest.addEventListener("click", () => {
+  const start = latestMounted;
+  appendLatest();
+  const firstNew = latestRows[start];
+  if (!firstNew) return;
+  setKeyboardSelection(firstNew.id)?.focus({ preventScroll: true });
+});
+if ("IntersectionObserver" in window) {
+  const nearEnd = new IntersectionObserver(entries => {
+    if (entries.at(-1)?.isIntersecting && !elements.moreLatest.hidden && document.activeElement !== elements.moreLatest) appendLatest();
+  }, { rootMargin: "600px" });
+  nearEnd.observe(elements.moreLatest);
+}
+
 function render() {
-  if (!state.payload) return;
-  const pool = state.view === "all" ? latestPool() : [];
+  if (!state.payload) {
+    renderUserStateControls();
+    return;
+  }
+  if (cloudMode && cloudSourceView !== state.view) {
+    cloudSourceView = state.view;
+    const sources = state.payload.sources || [];
+    if (state.view === "all" && !sources.some(source => !source.archived && state.activeSources.has(source.id))) {
+      sources.filter(source => !source.archived).forEach(source => state.activeSources.add(source.id));
+    }
+    renderSources(sources);
+  }
+  const inWindow = state.articles.filter(article => articleWithinTimeWindow(article));
+  const pool = state.view === "all" ? latestPool(inWindow) : [];
+  if (elements.cloudHistoryScope) elements.cloudHistoryScope.hidden = state.view !== "history";
   renderFacetFilters(pool);
-  const visible = filteredArticles();
+  const visible = filteredArticles(pool);
   elements.grid.classList.toggle("is-list", state.layout === "list");
   elements.grid.classList.toggle("is-library", state.view === "saved");
   elements.grid.classList.remove("loading-grid");
@@ -734,31 +869,44 @@ function render() {
   if (state.keyboardArticleId && !state.visibleArticleIds.includes(state.keyboardArticleId)) {
     state.keyboardArticleId = null;
   }
-  const storyMarkup = state.view === "saved"
-    ? libraryStoryMarkup(visible)
-    : latestStoryMarkup(visible);
-  elements.grid.innerHTML = `${storyMarkup}${archiveControlsMarkup()}`;
-  const initialArchiveLoad = usesArchiveView() && state.archiveLoading && !visible.length;
-  elements.empty.hidden = visible.length > 0 || initialArchiveLoad;
-  elements.grid.hidden = visible.length === 0 && !initialArchiveLoad;
+  const newCount = usesHistoryView() ? 0 : visible.filter(articleIsNew).length;
+  if (state.view === "all") {
+    const context = JSON.stringify([state.timeWindow, state.lane, state.search, [...state.activeSources], [...state.mutedSources], [...state.software], [...state.topics]]);
+    const end = context === latestContext ? Math.max(LATEST_BATCH, latestMounted) : LATEST_BATCH;
+    latestContext = context;
+    latestRows = visible;
+    latestMounted = 0;
+    latestNewCount = newCount;
+    elements.grid.replaceChildren();
+    elements.moreLatest.hidden = true;
+    appendLatest(end);
+  } else {
+    latestContext = "";
+    latestRows = [];
+    elements.moreLatest.hidden = true;
+    const storyMarkup = state.view === "saved" ? libraryStoryMarkup(visible) : latestStoryMarkup(visible, 0);
+    elements.grid.innerHTML = `${storyMarkup}${historyControlsMarkup()}`;
+  }
+  const initialHistoryLoad = usesHistoryView() && state.historyLoading && !visible.length;
+  elements.empty.hidden = visible.length > 0 || initialHistoryLoad;
+  elements.grid.hidden = visible.length === 0 && !initialHistoryLoad;
   const emptyCopy = {
-    saved: ["Your learning library is empty", "Save a story, then add a note so useful techniques remain easy to find."],
+    saved: ["Your learning library is empty", "Save a story to keep it available here."],
     history: ["No articles match", "Try a broader search or restore your source filters."],
   }[state.view] || ["No signal here yet", "Try another category, clear your source filters, or refresh the feeds."];
   elements.empty.querySelector("h2").textContent = emptyCopy[0];
   elements.empty.querySelector("p").textContent = emptyCopy[1];
-  const resultCount = usesArchiveView() ? state.archiveTotal : visible.length;
+  const resultCount = usesHistoryView() ? state.historyTotal : visible.length;
   elements.visibleCount.textContent = `${resultCount} ${resultCount === 1 ? "story" : "stories"}`;
-  const newCount = usesArchiveView() ? 0 : visible.filter(articleIsNew).length;
   elements.newSince.textContent = state.sessionCutoff && newCount ? `${newCount} new` : "";
   elements.newSince.hidden = !(state.sessionCutoff && newCount);
-  const latestCount = state.articles.filter(articleWithinTimeWindow).length;
+  const latestCount = groupedCards(inWindow).length;
   elements.allCount.textContent = latestCount;
-  elements.savedCount.textContent = state.saved.size;
-  elements.historyCount.textContent = state.payload.archive_count ?? state.archiveTotal ?? "—";
+  elements.savedCount.textContent = cloudMode ? state.payload.savedCount ?? 0 : state.saved.size;
+  elements.historyCount.textContent = state.payload.history_count ?? state.historyTotal ?? "—";
   elements.sortLabel.textContent = {
     saved: "Learning library",
-    history: "Full history",
+    history: cloudMode ? "Snapshot history" : "Full history",
     all: `${TIME_WINDOW_LABELS[state.timeWindow]} · newest first`,
   }[state.view] || "Newest first";
 
@@ -771,8 +919,8 @@ function render() {
     const lane = button.dataset.lane;
     const active = lane === state.lane;
     const count = lane === "All"
-      ? state.articles.filter(articleWithinTimeWindow).length
-      : state.articles.filter((article) => articleWithinTimeWindow(article) && (article.lane || "Tech & Development") === lane).length;
+      ? latestCount
+      : groupedCards(inWindow.filter(article => (article.lane || "Tech & Development") === lane)).length;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
     button.querySelector("strong").textContent = count;
@@ -783,24 +931,24 @@ function render() {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   });
-}
-
-function sourceCount(sourceId) {
-  return state.articles.filter((article) => articleWithinTimeWindow(article) && article.sources.some((source) => source.id === sourceId)).length;
+  renderUserStateControls();
 }
 
 function renderSources(sources) {
+  const counts = groupedFacets(state.articles.filter(article => articleWithinTimeWindow(article)), articleSourceIds);
   elements.sourceFilters.innerHTML = sources
+    .filter(source => !cloudMode || !source.archived || usesHistoryView())
     .map((source) => {
       const muted = state.mutedSources.has(source.id);
+      const stateUnavailable = muted && !userStateMutationAllowed();
       const active = state.activeSources.has(source.id) && !muted;
       const status = muted ? "Muted — click to restore" : active ? "Included" : "Filtered out";
       return `
-        <button class="source-button${active ? "" : " is-muted"}${muted ? " is-source-muted" : ""}" type="button" data-source-id="${escapeHtml(source.id)}" style="--source-accent:${escapeHtml(source.accent)}" aria-pressed="${active}" title="${escapeHtml(status)}">
+        <button class="source-button${active ? "" : " is-muted"}${muted ? " is-source-muted" : ""}" type="button" data-source-id="${escapeHtml(source.id)}" style="--source-accent:${escapeHtml(source.accent)}" aria-pressed="${active}" aria-disabled="${stateUnavailable}" ${stateUnavailable ? "disabled" : ""} title="${escapeHtml(status)}">
           <span class="source-dot"></span>
           <span>${escapeHtml(source.name)}</span>
           ${muted ? '<em aria-hidden="true">muted</em>' : ""}
-          <strong>${sourceCount(source.id)}</strong>
+          <strong>${cloudMode && source.archived ? source.count : counts.get(source.id) || 0}</strong>
         </button>`;
     })
     .join("");
@@ -809,24 +957,28 @@ function renderSources(sources) {
 function updateDashboard(payload, { background = false } = {}) {
   const previousIds = new Set(state.knownArticleIds);
   state.payload = payload;
-  state.articles = payload.articles || [];
+  state.articles = [...(payload.articles || [])].sort(chronologicalSort);
+  recoverSnapshotWindow();
+  if (cloudMode) syncCloudBookmarks();
   if (!state.firstFeedLoaded) {
-    (payload.sources || []).forEach((source) => state.activeSources.add(source.id));
+    (state.payload.sources || []).forEach((source) => state.activeSources.add(source.id));
   } else {
-    (payload.sources || []).forEach((source) => {
+    (state.payload.sources || []).forEach((source) => {
       if (!state.knownSourceIds.has(source.id)) state.activeSources.add(source.id);
     });
   }
-  state.knownSourceIds = new Set((payload.sources || []).map((source) => source.id));
+  state.knownSourceIds = new Set((state.payload.sources || []).map((source) => source.id));
   state.knownArticleIds = new Set(state.articles.map((article) => article.id));
-  elements.lastUpdated.textContent = payload.generated_at
+  elements.lastUpdated.textContent = payload.generated_at && !payload.releaseUnavailable
     ? `Updated ${relativeTime(payload.generated_at)}${payload.cached ? " · local cache" : ""}${payload.refreshing ? " · refreshing" : ""}${payload.thumbnails_refreshing ? " · loading images" : ""}`
     : "Update time unavailable";
-  renderSources(payload.sources || []);
+  renderSources(state.payload.sources || []);
   showWarnings(payload);
   render();
+  // Every accepted release changes History independently of saved-state refresh.
+  if (cloudMode && usesHistoryView()) void loadHistory();
   if (background && previousIds.size) {
-    const arrived = state.articles.filter((article) => !previousIds.has(article.id)).length;
+    const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
       elements.notice.textContent = `${arrived} new ${arrived === 1 ? "story has" : "stories have"} arrived. The board is up to date.`;
       elements.notice.hidden = false;
@@ -877,21 +1029,30 @@ function syncAfterThumbnailRefresh(payload) {
 }
 
 function showWarnings(payload) {
+  if (cloudMode && payload.releaseUnavailable) {
+    elements.notice.textContent = "Latest is unavailable. The Learning Library uses a separate bookmark service.";
+    elements.notice.hidden = false;
+    return;
+  }
   const warnings = payload.warnings || [];
-  if (!warnings.length && !payload.stale) {
+  const olderSnapshot = cloudMode && Date.now() - Date.parse(payload.generated_at) > 90 * 60 * 1000;
+  const widerWindow = cloudMode && !snapshotWindowChosen && state.timeWindow !== snapshotWindowPreference;
+  if (!warnings.length && !payload.stale && !olderSnapshot && !widerWindow) {
     elements.notice.hidden = true;
     return;
   }
   const names = [...new Set(warnings
     .map((item) => String(item).split(":", 1)[0].trim())
     .filter(Boolean))];
-  const summary = payload.stale
-    ? "Live refresh unavailable · showing cached stories"
-    : `${names.length || "Some"} sources unavailable · showing cached stories`;
+  const messages = [];
+  if (widerWindow) messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
+  if (olderSnapshot) messages.push("This snapshot is older than 90 minutes. Checking does not run the RSS collector.");
+  if (payload.stale) messages.push("Live refresh unavailable · showing cached stories");
+  else if (warnings.length) messages.push(`${names.length || "Some"} sources unavailable · showing cached stories`);
   const detail = names.length
     ? `<details><summary>Show unavailable sources</summary><span>${names.map(escapeHtml).join(", ")}</span></details>`
     : "";
-  elements.notice.innerHTML = `<strong>${escapeHtml(summary)}</strong>${detail}`;
+  elements.notice.innerHTML = messages.map(message => `<strong>${escapeHtml(message)}</strong>`).join(" ") + detail;
   elements.notice.hidden = false;
 }
 
@@ -932,10 +1093,17 @@ async function loadFeed(
     if (!response.ok) throw new Error(`Feed request failed (${response.status})`);
     const payload = await response.json();
     if (payload.error) throw new Error(payload.detail || payload.error);
+    if (cloudSessionEnded) return;
     updateDashboard(validateFeedPayload(payload), { background });
     syncAfterBackgroundRefresh(payload);
     syncAfterThumbnailRefresh(payload);
   } catch (error) {
+    if (cloudSessionEnded) return;
+    if (cloudMode && state.payload) {
+      elements.notice.textContent = "Could not load a newer snapshot. Showing what was already loaded in this tab.";
+      elements.notice.hidden = false;
+      return;
+    }
     if (background && state.payload) {
       console.warn("Background feed check failed; keeping the current board.", error);
       return;
@@ -974,6 +1142,16 @@ async function requestJson(url, options = {}) {
 }
 
 function renderManagedSources() {
+  if (cloudMode) {
+    elements.configuredSourceCount.textContent = `${state.managedSources.length} in the snapshot`;
+    elements.managedSourceList.innerHTML = state.managedSources.map(source => `
+      <article class="managed-source"><div class="managed-source-copy">
+        <strong>${escapeHtml(source.name)}</strong> <a href="${escapeHtml(safeUrl(source.site))}" target="_blank" rel="noopener noreferrer">Publisher</a>
+        <p>${source.ok && !source.used_stale_cache ? "Available in snapshot" : "Unavailable at collection"} · ${escapeHtml(source.count || 0)} stories
+        ${source.last_success_at ? ` · Last success ${escapeHtml(relativeTime(source.last_success_at))}` : ""}</p>
+      </div></article>`).join("");
+    return;
+  }
   elements.configuredSourceCount.textContent = `${state.managedSources.length} configured`;
   elements.managedSourceList.innerHTML = state.managedSources.map((source) => `
     <article class="managed-source${source.enabled ? "" : " is-disabled"}" style="--source-accent:${escapeHtml(source.accent)}">
@@ -1016,7 +1194,7 @@ async function openSourceManager() {
   document.body.classList.add("source-manager-open");
   setSourceFormStatus("");
   await loadManagedSources();
-  elements.sourceFeedUrl.focus();
+  (cloudMode ? elements.sourceManagerClose : elements.sourceFeedUrl).focus();
 }
 
 function closeSourceManager() {
@@ -1029,6 +1207,7 @@ function closeSourceManager() {
 function setSidebarOpen(open, { focus = false } = {}) {
   state.sidebarOpen = Boolean(open);
   elements.appShell.classList.toggle("sidebar-closed", !state.sidebarOpen);
+  document.querySelector("#desktop-sidebar").inert = !state.sidebarOpen;
   localStorage.setItem(storageKeys.sidebar, state.sidebarOpen ? "1" : "0");
   elements.sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen));
   const label = state.sidebarOpen ? "Hide navigation panel" : "Show navigation panel";
@@ -1044,15 +1223,13 @@ function sidebarInteractionIsInternal(target) {
     && (Boolean(target.closest(".sidebar")) || Boolean(target.closest("#sidebar-toggle")));
 }
 
-document.addEventListener("pointerdown", (event) => {
+function autoDismissSidebar(event) {
   if (!state.sidebarOpen) return;
   if (!sidebarInteractionIsInternal(event.target)) setSidebarOpen(false);
-});
+}
 
-document.addEventListener("focusin", (event) => {
-  if (!state.sidebarOpen) return;
-  if (!sidebarInteractionIsInternal(event.target)) setSidebarOpen(false);
-});
+document.addEventListener("pointerdown", autoDismissSidebar);
+document.addEventListener("focusin", autoDismissSidebar);
 
 async function testConfiguredSource(sourceId, button) {
   const status = elements.managedSourceList.querySelector(`[data-source-test-status="${CSS.escape(sourceId)}"]`);
@@ -1099,6 +1276,7 @@ async function toggleConfiguredSource(sourceId, enabled, button) {
 }
 
 function setSourcePreference(sourceId, action) {
+  if (!userStateMutationAllowed()) return;
   if (action === "mute") {
     state.mutedSources.add(sourceId);
   } else {
@@ -1107,7 +1285,7 @@ function setSourcePreference(sourceId, action) {
   }
   queueUserStateSave();
   renderSources(state.payload.sources || []);
-  if (usesArchiveView()) loadArchive();
+  if (usesHistoryView()) loadHistory();
   else render();
 }
 
@@ -1117,11 +1295,16 @@ function moveKeyboardSelection(direction) {
   const next = current < 0
     ? (direction > 0 ? 0 : state.visibleArticleIds.length - 1)
     : Math.max(0, Math.min(state.visibleArticleIds.length - 1, current + direction));
-  state.keyboardArticleId = state.visibleArticleIds[next];
-  document.querySelectorAll(".story-card.is-keyboard-active").forEach((card) => card.classList.remove("is-keyboard-active"));
-  const card = elements.grid.querySelector(`[data-id="${CSS.escape(state.keyboardArticleId)}"]`);
+  if (state.view === "all" && next >= latestMounted) appendLatest(Math.max(next + 1, latestMounted + LATEST_BATCH));
+  setKeyboardSelection(state.visibleArticleIds[next])?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function setKeyboardSelection(id) {
+  state.keyboardArticleId = id;
+  elements.grid.querySelector(".story-card.is-keyboard-active")?.classList.remove("is-keyboard-active");
+  const card = elements.grid.querySelector(`[data-id="${CSS.escape(id)}"]`);
   card?.classList.add("is-keyboard-active");
-  card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  return card;
 }
 
 function keyboardTargetIsEditable(target) {
@@ -1143,14 +1326,30 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("click", (event) => {
+  const retryUserStateSaveButton = event.target.closest("[data-retry-user-state-save]");
+  if (retryUserStateSaveButton) {
+    retryUserStateSave();
+    return;
+  }
+
+  const retryUserState = event.target.closest("[data-retry-user-state]");
+  if (retryUserState) {
+    loadUserState();
+    return;
+  }
+
   const timeWindowButton = event.target.closest(".time-window-button[data-time-window]");
   if (timeWindowButton) {
     state.timeWindow = Object.prototype.hasOwnProperty.call(TIME_WINDOW_LABELS, timeWindowButton.dataset.timeWindow)
       ? timeWindowButton.dataset.timeWindow
       : "month";
     localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+    if (cloudMode) {
+      snapshotWindowChosen = true;
+      if (state.payload) showWarnings(state.payload);
+    }
     renderSources(state.payload?.sources || []);
-    if (usesArchiveView()) loadArchive();
+    if (usesHistoryView()) loadHistory();
     else render();
     return;
   }
@@ -1162,14 +1361,14 @@ document.addEventListener("click", (event) => {
     elements.search.value = existing ? `${existing} ${token}` : token;
     state.search = elements.search.value;
     elements.search.focus();
-    if (usesArchiveView()) loadArchive();
+    if (usesHistoryView()) loadHistory();
     else render();
     return;
   }
 
-  const loadMoreArchive = event.target.closest("[data-load-more-archive]");
-  if (loadMoreArchive) {
-    loadArchive({ append: true });
+  const loadMoreHistory = event.target.closest("[data-load-more-history]");
+  if (loadMoreHistory) {
+    loadHistory({ append: true });
     return;
   }
 
@@ -1194,10 +1393,11 @@ document.addEventListener("click", (event) => {
 
   const saveButton = event.target.closest("[data-save-id]");
   if (saveButton) {
+    if (!userStateMutationAllowed()) return;
     const id = saveButton.dataset.saveId;
+    if (cloudMode) { void toggleCloudBookmark(id); return; }
     const wasSaved = state.saved.has(id);
     wasSaved ? state.saved.delete(id) : state.saved.add(id);
-    if (state.view === "saved" && wasSaved) state.archiveTotal = Math.max(0, state.archiveTotal - 1);
     queueUserStateSave();
     render();
     return;
@@ -1206,7 +1406,7 @@ document.addEventListener("click", (event) => {
   const sourceButton = event.target.closest("[data-source-id]");
   if (sourceButton) {
     const id = sourceButton.dataset.sourceId;
-    if (state.mutedSources.has(id)) {
+    if (state.mutedSources.has(id) && userStateMutationAllowed()) {
       state.mutedSources.delete(id);
       queueUserStateSave();
     }
@@ -1220,29 +1420,17 @@ document.addEventListener("click", (event) => {
         : new Set([id]);
     }
     renderSources(state.payload.sources || []);
-    if (usesArchiveView()) loadArchive();
+    if (usesHistoryView()) loadHistory();
     else render();
     return;
   }
 
-  const softwareButton = event.target.closest(".software-button");
-  if (softwareButton) {
-    const software = softwareButton.dataset.software;
-    chooseSingleFilter(state.software, software);
-    persistFilterSet(storageKeys.software, state.software);
-    if (!productionTopicsActive() && state.topics.size) {
-      state.topics.clear();
-      persistFilterSet(storageKeys.topics, state.topics);
-    }
-    render();
-    return;
-  }
-
-  const topicButton = event.target.closest(".topic-button");
-  if (topicButton) {
-    const topic = topicButton.dataset.topic;
-    chooseSingleFilter(state.topics, topic);
-    persistFilterSet(storageKeys.topics, state.topics);
+  const facet = event.target.closest(".facet-button");
+  if (facet) {
+    const kind = facet.hasAttribute("data-software") ? "software" : "topic";
+    const key = kind === "software" ? "software" : "topics";
+    chooseSingleFilter(state[key], facet.dataset[kind]);
+    persistFilterSet(storageKeys[key], state[key]);
     render();
     return;
   }
@@ -1251,7 +1439,7 @@ document.addEventListener("click", (event) => {
   if (laneButton) {
     state.lane = laneButton.dataset.lane;
     localStorage.setItem(storageKeys.lane, state.lane);
-    if (usesArchiveView()) loadArchive();
+    if (usesHistoryView()) loadHistory();
     else render();
     return;
   }
@@ -1259,34 +1447,27 @@ document.addEventListener("click", (event) => {
   const viewButton = event.target.closest("[data-view]");
   if (viewButton) {
     state.view = viewButton.dataset.view;
-    if (usesArchiveView()) loadArchive();
+    if (usesHistoryView()) loadHistory();
     else render();
   }
 });
 
 elements.search.addEventListener("input", () => {
   state.search = elements.search.value;
-  window.clearTimeout(archiveSearchTimer);
-  if (usesArchiveView()) {
-    archiveSearchTimer = window.setTimeout(() => loadArchive(), 250);
+  window.clearTimeout(historySearchTimer);
+  if (usesHistoryView()) {
+    historySearchTimer = window.setTimeout(() => loadHistory(), 250);
   } else {
     render();
   }
 });
 
-document.addEventListener("input", (event) => {
-  const note = event.target.closest?.("[data-note-id]");
-  if (!note) return;
-  const value = note.value.trim();
-  if (value) state.notes[note.dataset.noteId] = value;
-  else delete state.notes[note.dataset.noteId];
-  localStorage.setItem(storageKeys.notes, JSON.stringify(state.notes));
-  localStorage.setItem(storageKeys.stateDirty, "1");
-  window.clearTimeout(noteSaveTimer);
-  noteSaveTimer = window.setTimeout(queueUserStateSave, 500);
+elements.refresh.addEventListener("click", async () => {
+  await loadFeed(true);
+  if (cloudMode && !cloudSessionEnded && !stateSaveDirty && !stateSaveInFlight && !cloudBookmarksPending.size) {
+    await loadUserState();
+  }
 });
-
-elements.refresh.addEventListener("click", () => loadFeed(true));
 
 elements.sidebarToggle.addEventListener("click", () => {
   setSidebarOpen(!state.sidebarOpen, { focus: true });
@@ -1379,11 +1560,12 @@ elements.home.addEventListener("click", () => {
 });
 
 document.querySelector("#reset-sources").addEventListener("click", () => {
+  if (!userStateMutationAllowed() || !state.payload) return;
   state.activeSources = new Set((state.payload.sources || []).map((source) => source.id));
   state.mutedSources.clear();
   queueUserStateSave();
   renderSources(state.payload.sources || []);
-  if (usesArchiveView()) loadArchive();
+  if (usesHistoryView()) loadHistory();
   else render();
 });
 
@@ -1398,6 +1580,12 @@ document.querySelector("#clear-filters").addEventListener("click", () => {
   state.view = "all";
   state.timeWindow = "month";
   localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+  if (cloudMode) {
+    snapshotWindowChosen = false;
+    snapshotWindowPreference = "month";
+    recoverSnapshotWindow();
+    if (state.payload) showWarnings(state.payload);
+  }
   state.search = "";
   elements.search.value = "";
   renderSources(state.payload.sources || []);
@@ -1438,9 +1626,10 @@ document.addEventListener("keydown", (event) => {
     elements.grid.querySelector(`[data-id="${CSS.escape(state.keyboardArticleId)}"] .story-title a`)?.click();
   } else if (key === "s") {
     event.preventDefault();
+    if (!userStateMutationAllowed()) return;
+    if (cloudMode) { void toggleCloudBookmark(state.keyboardArticleId); return; }
     const wasSaved = state.saved.has(state.keyboardArticleId);
     wasSaved ? state.saved.delete(state.keyboardArticleId) : state.saved.add(state.keyboardArticleId);
-    if (state.view === "saved" && wasSaved) state.archiveTotal = Math.max(0, state.archiveTotal - 1);
     queueUserStateSave();
     render();
   }
@@ -1461,11 +1650,139 @@ if (localStorage.getItem(storageKeys.theme) === "night") {
 }
 
 setSidebarOpen(state.sidebarOpen);
+document.querySelector("#desktop-sidebar").hidden = false;
+elements.sidebarToggle.hidden = false;
+
+function syncCloudBookmarks() {
+  if (!cloudAdapter || cloudSessionEnded) return;
+  const { savedIds, savedCount, count, sources } = cloudAdapter.summary();
+  state.saved = new Set(savedIds);
+  if (!state.payload) return;
+  for (const source of sources) {
+    if (!state.knownSourceIds.has(source.id)) state.activeSources.add(source.id);
+  }
+  state.knownSourceIds = new Set(sources.map(source => source.id));
+  state.payload = { ...state.payload, history_count: count, savedCount, sources };
+}
+
+let cloudBookmarkNoticeTimer;
+function cloudBookmarkNotice(message) {
+  if (!elements.cloudBookmarkStatus || cloudSessionEnded) return;
+  window.clearTimeout(cloudBookmarkNoticeTimer);
+  elements.cloudBookmarkStatus.textContent = message;
+  cloudBookmarkNoticeTimer = window.setTimeout(() => {
+    elements.cloudBookmarkStatus.textContent = "";
+  }, 5000);
+}
+
+function toggleCloudBookmark(id) {
+  const article = state.articles.find(item => item.id === id) || state.historyArticles.find(item => item.id === id);
+  if (!article || !userStateMutationAllowed() || cloudSessionEnded) return;
+  const key = cloudBookmarkKey(article);
+  if (cloudBookmarksPending.has(key)) return;
+  const saved = !state.saved.has(id);
+  if (saved && article.cloud_bookmarkable === false) return;
+  const write = (async () => {
+    try {
+      await (await cloudApi).writeBookmark(article, saved);
+      if (cloudSessionEnded) return false;
+      syncCloudBookmarks();
+      cloudBookmarkNotice(saved ? "Saved to your Learning Library." : "Removed from your Learning Library.");
+      return true;
+    } catch (error) {
+      cloudBookmarkFailureRevision++;
+      cloudBookmarkNotice(error.status === 409 ? "Saved-item limit reached. Remove a saved story and try again."
+        : "Could not confirm the change. Try the same action again or check the current snapshot.");
+      return false;
+    } finally {
+      cloudBookmarksPending.delete(key);
+      if (!cloudSessionEnded) {
+        renderSources(state.payload?.sources || []);
+        if (usesHistoryView()) void loadHistory();
+        else render();
+      }
+    }
+  })();
+  cloudBookmarksPending.set(key, write);
+  cloudBookmarkNotice(saved ? "Saving story…" : "Removing saved story…");
+  renderUserStateControls();
+}
+
+function showCloudSignIn() {
+  if (cloudSessionEnded) return;
+  cloudSessionEnded = true;
+  window.clearTimeout(cloudBookmarkNoticeTimer);
+  window.clearTimeout(stateSaveTimer);
+  window.clearTimeout(backgroundRefreshTimer);
+  window.clearTimeout(historySearchTimer);
+  state.historyRequestId++;
+  state.payload = null;
+  latestRows = [];
+  latestContext = "";
+  state.visibleArticleIds = [];
+  state.articles = [];
+  state.historyArticles = [];
+  state.managedSources = [];
+  state.knownArticleIds.clear();
+  state.saved.clear();
+  state.mutedSources.clear();
+  state.search = "";
+  state.userStateStatus = "error";
+  stateSaveSnapshot = null;
+  stateSaveDirty = false;
+  cloudBookmarksPending.clear();
+  elements.grid.replaceChildren();
+  elements.search.value = "";
+  const main = document.createElement("main");
+  main.className = "cloud-desktop-signed-out";
+  const heading = document.createElement("h1");
+  heading.textContent = "Sign in to CG Signal";
+  const link = document.createElement("a");
+  link.href = "/desktop";
+  link.textContent = "Sign in again";
+  main.append(heading, link);
+  document.body.replaceChildren(main);
+}
+
+if (cloudApi) {
+  document.addEventListener("click", async event => {
+    if ((!cloudBookmarksPending.size && !cloudNavigationPending) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin ||
+        link.getAttribute("href").startsWith("#") || link.pathname.startsWith("/cdn-cgi/")) return;
+    event.preventDefault();
+    if (cloudNavigationPending) return;
+    cloudNavigationPending = true;
+    const destination = link.href;
+    const failureRevision = cloudBookmarkFailureRevision;
+    try {
+      let allConfirmed = true;
+      // Other story controls stay usable while waiting. Drain any later
+      // writes too before leaving this document or aborting its session.
+      while (cloudBookmarksPending.size) {
+        const results = await Promise.all(cloudBookmarksPending.values());
+        if (results.some(result => !result)) allConfirmed = false;
+      }
+      if (!cloudSessionEnded) {
+        if (allConfirmed && failureRevision === cloudBookmarkFailureRevision) location.assign(destination);
+        else cloudBookmarkNotice("Stayed here because a bookmark change was not confirmed. Check your saved stories before leaving.");
+      }
+    } finally {
+      cloudNavigationPending = false;
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    void cloudApi.then(adapter => adapter.close());
+    showCloudSignIn();
+  });
+  window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+}
 
 async function initialize() {
   await Promise.all([loadUserState(), loadFeed()]);
+  if (cloudSessionEnded) return;
   render();
-  localStorage.setItem(storageKeys.lastVisit, state.sessionStartedAt);
+  if (!cloudMode) localStorage.setItem(storageKeys.lastVisit, state.sessionStartedAt);
   scheduleBackgroundChecks();
 }
 

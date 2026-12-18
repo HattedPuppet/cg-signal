@@ -1,124 +1,166 @@
-import json
+import hashlib
 import sqlite3
 import tempfile
-import threading
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
-from cg_signal.config import CLASSIFICATION_REVISION, FEED_SCHEMA_VERSION, RuntimePaths
-from cg_signal.feeds import FeedService
-from cg_signal.storage import SQLiteRepository, STATE_IMPORT_MARKER
+from cg_signal.config import RuntimePaths
+from cg_signal.storage import (
+    STORAGE_SCHEMA_VERSION,
+    SQLiteRepository,
+    StorageSchemaError,
+    _DDL_ARTICLE_STATE_V1,
+    _DDL_ARTICLE_STATE_V1_UPDATED_FIRST,
+    _DDL_ARTICLES,
+    _DDL_ARTICLES_PUBLISHED_INDEX,
+    _DDL_ARTICLES_SOURCE_INDEX,
+    _DDL_METADATA,
+    _DDL_SOURCES,
+    _DDL_SOURCE_PREFERENCES_V1,
+    migrate_storage_schema,
+    validate_current_schema,
+)
 
 
 class StorageMigrationTests(unittest.TestCase):
-    def make_runtime(self):
-        temporary = tempfile.TemporaryDirectory()
-        paths = RuntimePaths.for_root(Path(temporary.name))
-        return temporary, paths
+    def _v1_database(self, path: Path, *, updated_first: bool = False) -> sqlite3.Connection:
+        connection = sqlite3.connect(path)
+        for ddl in (
+            _DDL_ARTICLES,
+            _DDL_ARTICLES_PUBLISHED_INDEX,
+            _DDL_ARTICLES_SOURCE_INDEX,
+            _DDL_ARTICLE_STATE_V1_UPDATED_FIRST if updated_first else _DDL_ARTICLE_STATE_V1,
+            _DDL_SOURCES,
+            _DDL_SOURCE_PREFERENCES_V1,
+            _DDL_METADATA,
+        ):
+            connection.execute(ddl)
+        connection.execute("PRAGMA user_version=1")
+        connection.execute(
+            "INSERT INTO articles(id,title,url,published_at,data_json,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?)",
+            ("article", "Article", "https://example.test/article", "2026-01-01", "{}", "first", "last"),
+        )
+        connection.execute("INSERT INTO sources(id,name,feed,accent,created_at,updated_at) VALUES ('custom','Custom','https://example.test/feed','#fff','x','x')")
+        connection.execute("INSERT INTO article_state(article_id,is_saved,is_archived,note,updated_at) VALUES ('article',1,1,'legacy','saved-at')")
+        connection.execute("INSERT INTO article_state(article_id,is_saved,updated_at) VALUES ('unsaved',0,'discard')")
+        connection.execute("INSERT INTO source_preferences(source_id,muted,reduced,updated_at) VALUES ('custom',1,1,'muted-at')")
+        connection.execute("INSERT INTO source_preferences(source_id,muted,reduced,updated_at) VALUES ('quiet',0,1,'discard')")
+        connection.execute("INSERT INTO metadata(key,value) VALUES ('user_state_json_imported','imported')")
+        connection.execute("INSERT INTO metadata(key,value) VALUES ('user_state_updated_at','2026-01-02T03:04:05+00:00')")
+        connection.commit()
+        return connection
 
-    def test_valid_json_imports_once_and_remains_recovery_evidence(self):
-        temporary, paths = self.make_runtime()
-        try:
-            paths.cache_dir.mkdir(parents=True, exist_ok=True)
-            original = {"saved": ["legacy-save"], "muted_sources": ["noisy"]}
-            paths.user_state_file.write_text(json.dumps(original), encoding="utf-8")
+    def test_fresh_empty_bootstrap_is_exact_v2(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = RuntimePaths.for_root(Path(temporary))
             repository = SQLiteRepository(paths)
-            self.assertEqual(repository.read_state()["saved"], ["legacy-save"])
-            self.assertEqual(repository.read_state()["muted_sources"], ["noisy"])
-            recovery_bytes = paths.user_state_file.read_bytes()
+            repository.initialize()
             with repository.connection() as connection:
-                marker = connection.execute(
-                    "SELECT value FROM metadata WHERE key = ?", (STATE_IMPORT_MARKER,)
-                ).fetchone()["value"]
-            self.assertEqual(marker, "imported")
+                self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 2)
+                validate_current_schema(connection)
+                self.assertEqual([row[1] for row in connection.execute("PRAGMA table_info(article_state)")], ["article_id", "is_saved", "updated_at"])
+                self.assertEqual([row[1] for row in connection.execute("PRAGMA table_info(source_preferences)")], ["source_id", "muted", "updated_at"])
 
-            paths.user_state_file.write_text(
-                json.dumps({"saved": ["should-not-import"]}), encoding="utf-8"
-            )
-            self.assertEqual(SQLiteRepository(paths).read_state()["saved"], ["legacy-save"])
-            # The application never rewrites the legacy file; an external edit
-            # remains visible as recovery evidence while SQLite stays authoritative.
-            self.assertNotEqual(recovery_bytes, paths.user_state_file.read_bytes())
-            self.assertIn(b"should-not-import", paths.user_state_file.read_bytes())
-        finally:
-            temporary.cleanup()
+    def test_both_exact_v1_layouts_migrate_saved_and_muted_only(self):
+        for updated_first in (False, True):
+            with tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "cg-signal.db"
+                connection = self._v1_database(path, updated_first=updated_first)
+                migrate_storage_schema(connection)
+                validate_current_schema(connection)
+                self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], STORAGE_SCHEMA_VERSION)
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM articles").fetchone()[0], 1)
+                self.assertEqual(
+                    connection.execute("SELECT id, name, feed FROM sources WHERE id='custom'").fetchone(),
+                    ("custom", "Custom", "https://example.test/feed"),
+                )
+                self.assertEqual(connection.execute("SELECT article_id FROM article_state").fetchall(), [("article",)])
+                self.assertEqual(
+                    connection.execute("SELECT source_id, muted FROM source_preferences").fetchall(),
+                    [("custom", 1)],
+                )
+                self.assertEqual(connection.execute("SELECT 1 FROM metadata WHERE key='user_state_json_imported'").fetchone(), None)
+                self.assertEqual(
+                    connection.execute("SELECT value FROM metadata WHERE key='state_updated_at'").fetchone(),
+                    ("2026-01-02T03:04:05+00:00",),
+                )
+                self.assertEqual(connection.execute("SELECT 1 FROM metadata WHERE key='user_state_updated_at'").fetchone(), None)
+                connection.close()
 
-    def test_missing_or_invalid_json_does_not_erase_existing_sqlite_state(self):
-        for raw in (None, "{not valid json", "[]"):
-            temporary, paths = self.make_runtime()
-            try:
-                repository = SQLiteRepository(paths)
-                repository.write_state({"saved": ["db-save"], "muted_sources": ["db-source"]})
-                with repository.connection() as connection:
-                    connection.execute("DELETE FROM metadata WHERE key = ?", (STATE_IMPORT_MARKER,))
-                if raw is not None:
-                    paths.cache_dir.mkdir(parents=True, exist_ok=True)
-                    paths.user_state_file.write_text(raw, encoding="utf-8")
-                else:
-                    paths.user_state_file.unlink(missing_ok=True)
-                repository.initialize(force=True)
-                state = repository.read_state()
-                self.assertEqual(state["saved"], ["db-save"])
-                self.assertEqual(state["muted_sources"], ["db-source"])
-                with repository.connection() as connection:
-                    marker = connection.execute(
-                        "SELECT value FROM metadata WHERE key = ?", (STATE_IMPORT_MARKER,)
-                    ).fetchone()["value"]
-                self.assertIn(marker, {"no_file", "invalid"})
-            finally:
-                temporary.cleanup()
-
-    def test_state_and_archive_filters_share_one_transactional_authority(self):
-        temporary, paths = self.make_runtime()
-        try:
+    def test_exact_v2_is_validated_without_mutation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = RuntimePaths.for_root(Path(temporary))
             repository = SQLiteRepository(paths)
-            article = {
-                "id": "story", "title": "Blender workflow", "url": "https://example.com/story",
-                "summary": "Reference", "source": "Example", "source_id": "example",
-                "published_at": "2026-08-01T00:00:00+00:00", "lane": "Tech & Development",
-                "software_group": "Blender", "software_tags": ["Blender"], "topic_tags": [],
-                "sources": [], "related": [],
-            }
-            repository.archive_articles([article])
-            repository.write_state({"saved": ["story"], "feedback": [{"id": "story", "value": 1}]})
-            self.assertEqual(repository.read_state()["saved"], ["story"])
-            self.assertEqual(repository.query_archive("#is:saved")["total"], 1)
-            self.assertEqual(repository.query_archive("#is:liked")["total"], 1)
-        finally:
-            temporary.cleanup()
+            repository.initialize()
+            before = paths.history_db_file.read_bytes()
+            connection = sqlite3.connect(paths.history_db_file)
+            try:
+                migrate_storage_schema(connection)
+            finally:
+                connection.close()
+            self.assertEqual(before, paths.history_db_file.read_bytes())
 
-    def test_runtime_paths_isolate_two_feed_services(self):
-        one, paths_one = self.make_runtime()
-        two, paths_two = self.make_runtime()
-        try:
-            first = FeedService(paths_one)
-            second = FeedService(paths_two)
-            first.repository.write_state({"saved": ["one"]})
-            self.assertEqual(first.repository.read_state()["saved"], ["one"])
-            self.assertEqual(second.repository.read_state()["saved"], [])
-            self.assertNotEqual(paths_one.archive_db_file, paths_two.archive_db_file)
-        finally:
-            one.cleanup()
-            two.cleanup()
+    def test_populated_v0_future_and_malformed_v1_reject_before_mutation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "cg-signal.db"
+            connection = sqlite3.connect(path)
+            connection.execute("CREATE TABLE unexpected(value TEXT)")
+            connection.commit()
+            before = path.read_bytes()
+            with self.assertRaises(StorageSchemaError):
+                migrate_storage_schema(connection)
+            self.assertEqual(before, path.read_bytes())
+            connection.close()
 
-    def test_schema_and_classifier_versions_are_independent(self):
-        temporary, paths = self.make_runtime()
-        try:
-            service = FeedService(paths)
-            now = datetime.now(timezone.utc).isoformat()
-            compatible = {
-                "feed_schema_version": FEED_SCHEMA_VERSION,
-                "classification_revision": CLASSIFICATION_REVISION,
-                "generated_at": now,
-            }
-            self.assertTrue(service.cached_feed_is_fresh(compatible))
-            stale_classifier = {**compatible, "classification_revision": CLASSIFICATION_REVISION - 1}
-            stale_schema = {**compatible, "feed_schema_version": FEED_SCHEMA_VERSION + 1}
-            self.assertFalse(service.cached_feed_is_fresh(stale_classifier))
-            self.assertFalse(service.cached_feed_is_fresh(stale_schema))
-        finally:
-            temporary.cleanup()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "cg-signal.db"
+            connection = sqlite3.connect(path)
+            connection.execute("PRAGMA user_version=99")
+            connection.commit()
+            with self.assertRaises(StorageSchemaError):
+                migrate_storage_schema(connection)
+            connection.close()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "cg-signal.db"
+            connection = self._v1_database(path)
+            connection.execute("ALTER TABLE article_state ADD COLUMN extra TEXT")
+            connection.commit()
+            before = path.read_bytes()
+            with self.assertRaises(StorageSchemaError):
+                migrate_storage_schema(connection)
+            self.assertEqual(before, path.read_bytes())
+            connection.close()
+
+    def test_migration_rolls_back_if_v2_validation_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "cg-signal.db"
+            connection = self._v1_database(path)
+            original = validate_current_schema
+            try:
+                import cg_signal.storage as storage
+                storage.validate_current_schema = lambda *_args, **_kwargs: (_ for _ in ()).throw(StorageSchemaError("forced"))
+                with self.assertRaises(StorageSchemaError):
+                    migrate_storage_schema(connection)
+            finally:
+                storage.validate_current_schema = original
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT note FROM article_state WHERE article_id='article'").fetchone()[0], "legacy")
+            connection.close()
+
+    def test_invalid_v1_state_timestamp_is_discarded_for_normal_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "cg-signal.db"
+            connection = self._v1_database(path)
+            connection.execute(
+                "UPDATE metadata SET value='not-a-timestamp' WHERE key='user_state_updated_at'"
+            )
+            connection.commit()
+            migrate_storage_schema(connection)
+            self.assertIsNone(
+                connection.execute("SELECT value FROM metadata WHERE key='state_updated_at'").fetchone()
+            )
+            connection.close()
 
 
 if __name__ == "__main__":

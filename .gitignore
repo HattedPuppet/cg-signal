@@ -1,4 +1,5 @@
 .cache/
+.backups/
 .mobile-cache/
 __pycache__/
 *.pyc
@@ -6,3 +7,5 @@ __pycache__/
 .pnpm-store/
 node_modules/
 mobile/dist/
+mobile/dist-ai/
+test-results/

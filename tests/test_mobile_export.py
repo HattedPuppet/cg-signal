@@ -1,5 +1,7 @@
+import hashlib
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -62,7 +64,7 @@ class MobileExportTests(unittest.TestCase):
     def test_public_payload_uses_an_explicit_allowlist(self):
         result = build_mobile.sanitize_feed(self.fixture())
         serialized = str(result)
-        self.assertEqual(result["schema_version"], 1)
+        self.assertEqual(result["schema_version"], 2)
         self.assertEqual(result["unique_count"], 1)
         self.assertNotIn("saved", result)
         self.assertNotIn("archive_count", result)
@@ -72,6 +74,67 @@ class MobileExportTests(unittest.TestCase):
         self.assertNotIn("private-request-validator", serialized)
         self.assertNotIn("connection detail", serialized)
         self.assertEqual(result["unavailable_sources"], ["Example"])
+
+    def test_build_publishes_a_public_bookmark_record_and_matching_briefing(self):
+        payload = self.fixture()
+        payload["generated_at"] = "2026-07-16x12:00:00+02:00"
+        article = payload["articles"][0]
+        article["title"] = "制作ワークフロー"
+        article["url"] = "https://example.com/制作"
+        article["topic"] = "x" * 121
+        payload["articles"].extend([
+            {**article, "id": "unsafe", "url": "https://example.com/literal space"},
+            {**article, "id": "x" * 201, "url": "https://example.com/long-id"},
+            {**article, "source_id": "x" * 201, "url": "https://example.com/long-source-id"},
+            {**article, "source": "x" * 301, "url": "https://example.com/long-source-name"},
+            {**article, "id": "bad-host", "url": "https://%zz/"},
+        ])
+        key = b'[' + json.dumps(article["source_id"]).encode() + b',' + json.dumps(article["url"], ensure_ascii=False).encode() + b']'
+        with tempfile.TemporaryDirectory() as directory:
+            output = build_mobile.build_site(Path(directory) / "site", payload)
+            feed = json.loads((output / "feed.json").read_text(encoding="utf-8"))
+            path = output / "catalog-records" / f"{hashlib.sha256(key).hexdigest()}.json"
+            raw = path.read_text(encoding="utf-8")
+            record = json.loads(raw)
+            self.assertEqual(record["collector_id"], feed["articles"][0]["id"])
+            self.assertEqual(record["title"], article["title"])
+            self.assertEqual(record["published_at"], "2026-07-16T09:00:00.000000+00:00")
+            self.assertNotIn("private_note", raw)
+            self.assertNotIn("excerpt", record)
+            self.assertEqual(len(record["topic"]), 120)
+            self.assertEqual(feed["generated_at"], "2026-07-16T10:00:00+00:00")
+            self.assertEqual(len(feed["articles"]), 6)
+            self.assertTrue(all(item["cloud_bookmarkable"] is False for item in feed["articles"][1:]))
+            self.assertEqual(list((output / "catalog-records").glob("*.json")), [path])
+            briefing = json.loads((output / "briefing.json").read_text(encoding="utf-8"))
+            self.assertEqual(briefing["generated_at"], feed["generated_at"])
+            self.assertEqual(briefing["articles"][0]["id"], record["collector_id"])
+
+    def test_uncatalogable_dates_and_duplicate_keys_do_not_break_public_release(self):
+        payload = self.fixture()
+        article = payload["articles"][0]
+        payload["articles"].extend([
+            {**article, "id": "duplicate-for-same-url"},
+            {**article, "id": "overflow", "url": "https://example.com/old", "published_at": "0001-01-01T00:00:00+01:00"},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            output = build_mobile.build_site(Path(directory) / "site", payload)
+            feed = json.loads((output / "feed.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(feed["articles"]), 3)
+            self.assertTrue(all(item["cloud_bookmarkable"] is False for item in feed["articles"]))
+            self.assertEqual(list((output / "catalog-records").glob("*.json")), [])
+
+    def test_invalid_briefing_timestamp_does_not_replace_existing_output(self):
+        payload = self.fixture()
+        for bad_timestamp in ("not a timestamp", "0001-01-02T00:00:00+00:00", "0001-01-04T00:00:00+01:00", "", 123, "x" * 129):
+            with self.subTest(timestamp=bad_timestamp), tempfile.TemporaryDirectory() as directory:
+                payload["generated_at"] = bad_timestamp
+                output = Path(directory)
+                keep = output / "keep.txt"
+                keep.write_text("previous release", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "valid feed timestamp"):
+                    build_mobile.build_site(output, payload)
+                self.assertEqual(keep.read_text(encoding="utf-8"), "previous release")
 
     def test_sanitizer_normalizes_null_nested_values_and_drops_bad_urls(self):
         payload = self.fixture()
@@ -152,6 +215,7 @@ class MobileExportTests(unittest.TestCase):
             self.assertTrue((output / "index.html").is_file())
             self.assertTrue((output / "feed.json").is_file())
             self.assertTrue((output / "domain.mjs").is_file())
+            self.assertTrue((output / "feed-list.mjs").is_file())
             self.assertFalse((output / "user-state.json").exists())
             self.assertFalse((output / "cg-signal.db").exists())
 
@@ -173,6 +237,74 @@ class MobileExportTests(unittest.TestCase):
             emitted = json.loads((output / "feed.json").read_text(encoding="utf-8"))
             self.assertEqual(emitted["articles"][0]["image"], "")
             self.assertFalse((output / reference).exists())
+
+    def test_mobile_bundle_keeps_referenced_thumbnails_beyond_legacy_cap(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "http"
+            output = Path(temporary) / "site"
+            thumbnail_root = cache / "thumbnails"
+            thumbnail_root.mkdir(parents=True)
+            payload = self.fixture()
+            articles = []
+            for index in range(501):
+                body = b"\x89PNG\r\n\x1a\n" + index.to_bytes(4, "big")
+                validated = validate_thumbnail_bytes(body, "image/png")
+                reference = validated.reference
+                (thumbnail_root / Path(reference).name).write_bytes(validated.body)
+                articles.append({
+                    **payload["articles"][0],
+                    "id": f"article-{index}",
+                    "url": f"https://example.com/article-{index}",
+                    "image": reference,
+                })
+            payload["articles"] = articles
+
+            build_mobile.build_site(output, payload, thumbnail_root=thumbnail_root)
+
+            emitted = json.loads((output / "feed.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(emitted["articles"]), 501)
+            self.assertEqual(sum(bool(article["image"]) for article in emitted["articles"]), 501)
+            self.assertEqual(len(list((output / "thumbnails").iterdir())), 501)
+
+    def test_mobile_bundle_spends_byte_budget_on_newer_articles_first(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "http"
+            output = Path(temporary) / "site"
+            thumbnail_root = cache / "thumbnails"
+            thumbnail_root.mkdir(parents=True)
+            payload = self.fixture()
+            old = validate_thumbnail_bytes(b"\x89PNG\r\n\x1a\nold", "image/png")
+            new = validate_thumbnail_bytes(b"\x89PNG\r\n\x1a\nnew", "image/png")
+            assert old and new
+            (thumbnail_root / Path(old.reference).name).write_bytes(old.body)
+            (thumbnail_root / Path(new.reference).name).write_bytes(new.body)
+            payload["articles"] = [
+                {
+                    **payload["articles"][0],
+                    "id": "older",
+                    "url": "https://example.com/older",
+                    "published_at": "2026-07-16T08:00:00+00:00",
+                    "image": old.reference,
+                },
+                {
+                    **payload["articles"][0],
+                    "id": "newer",
+                    "url": "https://example.com/newer",
+                    "published_at": "2026-07-16T10:00:00+00:00",
+                    "image": new.reference,
+                },
+            ]
+
+            with mock.patch.object(build_mobile, "MAX_MOBILE_THUMBNAIL_BYTES", len(new.body)):
+                build_mobile.build_site(output, payload, thumbnail_root=thumbnail_root)
+
+            emitted = json.loads((output / "feed.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                [article["image"] for article in emitted["articles"]],
+                ["", new.reference],
+            )
+            self.assertFalse((output / old.reference).exists())
+            self.assertTrue((output / new.reference).is_file())
 
     def test_mobile_bundle_rejects_symlinked_thumbnail_root_without_touching_sentinel(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -233,6 +365,48 @@ class MobileExportTests(unittest.TestCase):
             self.assertEqual(emitted["articles"][0]["image"], reference)
             self.assertEqual((output / reference).read_bytes(), body)
 
+    def test_gather_feed_publishes_text_when_thumbnail_refresh_times_out(self):
+        payload = self.fixture()
+        payload["thumbnails_refreshing"] = True
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch("cg_signal.feeds.FeedService.build_feed", return_value=payload),
+            mock.patch("cg_signal.feeds.FeedService.wait_for_thumbnail_refresh", return_value=False) as wait,
+            mock.patch("cg_signal.feeds.FeedService.read_cache", return_value=payload),
+        ):
+            result = build_mobile.gather_feed(Path(temporary) / "http")
+        self.assertEqual(result["articles"], payload["articles"])
+        self.assertTrue(result["thumbnails_incomplete"])
+        wait.assert_called_once_with(timeout_seconds=build_mobile.MOBILE_THUMBNAIL_WAIT_SECONDS)
+
+    def test_gather_feed_publishes_text_when_thumbnail_cache_is_incomplete(self):
+        payload = self.fixture()
+        payload["thumbnails_refreshing"] = True
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch("cg_signal.feeds.FeedService.build_feed", return_value=payload),
+            mock.patch("cg_signal.feeds.FeedService.wait_for_thumbnail_refresh", return_value=True),
+            mock.patch("cg_signal.feeds.FeedService.read_cache", return_value=payload),
+        ):
+            result = build_mobile.gather_feed(Path(temporary) / "http")
+        self.assertEqual(result["articles"], payload["articles"])
+        self.assertTrue(result["thumbnails_incomplete"])
+
+    def test_gather_feed_returns_completed_thumbnail_cache(self):
+        payload = self.fixture()
+        payload["thumbnails_refreshing"] = True
+        refreshed = {**payload, "thumbnails_refreshing": False, "generated_at": "completed"}
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch("cg_signal.feeds.FeedService.build_feed", return_value=payload),
+            mock.patch("cg_signal.feeds.FeedService.wait_for_thumbnail_refresh", return_value=True),
+            mock.patch("cg_signal.feeds.FeedService.read_cache", return_value=refreshed),
+        ):
+            self.assertEqual(
+                build_mobile.gather_feed(Path(temporary) / "http"),
+                refreshed,
+            )
+
     def test_history_merge_keeps_current_sources_before_historical_sources(self):
         current = self.fixture()
         current["sources"] = [
@@ -256,8 +430,11 @@ class MobileExportTests(unittest.TestCase):
         ignore = (project_root / ".gitignore").read_text(encoding="utf-8")
 
         self.assertIn("pull_request:", workflow)
-        self.assertIn("if: github.event_name != 'pull_request'", workflow)
         self.assertIn("needs: test", workflow)
+        self.assertIn(
+            "if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' }}",
+            workflow,
+        )
         self.assertIn("format('cg-signal-pr-{0}', github.event.pull_request.number)", workflow)
         self.assertIn("|| 'cg-signal-mobile-pages'", workflow)
         self.assertIn("uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25", workflow)
@@ -311,7 +488,7 @@ class MobileExportTests(unittest.TestCase):
         result = build_mobile.merge_feed_history(
             current,
             previous,
-            now=datetime(2026, 7, 16, tzinfo=timezone.utc),
+            now=datetime(2026, 7, 16, 10, tzinfo=timezone.utc),
         )
 
         self.assertEqual(
@@ -344,12 +521,48 @@ class MobileExportTests(unittest.TestCase):
         result = build_mobile.merge_feed_history(
             current,
             previous,
-            now=datetime(2026, 7, 16, tzinfo=timezone.utc),
+            now=datetime(2026, 7, 16, 10, tzinfo=timezone.utc),
         )
 
         self.assertEqual([article["id"] for article in result["articles"]], ["article-1"])
         self.assertEqual(result["classification_version"], 4)
         self.assertEqual(result["carried_forward_count"], 0)
+
+    def test_mobile_history_cannot_reintroduce_future_or_calendar_entries(self):
+        current = self.fixture()
+        previous = self.fixture()
+        previous["articles"] = [
+            {**current["articles"][0], "id": "future", "published_at": "2099-08-23T00:00:00Z", "url": "https://example.com/future"},
+            {**current["articles"][0], "id": "calendar", "source_id": "game-developer", "url": "https://www.gamedeveloper.com/events/gamescom"},
+            {**current["articles"][0], "id": "broken-url", "source_id": "game-developer", "url": "https://www.gamedeveloper.comen.chinajoy.net/"},
+            {**current["articles"][0], "id": "retained", "published_at": "2026-07-15T09:00:00+00:00", "url": "https://example.com/retained"},
+        ]
+        merged = build_mobile.merge_feed_history(current, previous, now=datetime(2026, 7, 16, 10, tzinfo=timezone.utc))
+        self.assertEqual([article["id"] for article in merged["articles"]], ["article-1", "retained"])
+        self.assertEqual(merged["carried_forward_count"], 1)
+        self.assertEqual(merged["newest_article_at"], current["articles"][0]["published_at"])
+
+    def test_sanitizer_rejects_ineligible_articles_before_its_item_budget(self):
+        payload = self.fixture()
+        payload["articles"] = [
+            {**payload["articles"][0], "id": "future", "published_at": "2099-08-23T00:00:00Z"},
+            payload["articles"][0],
+        ]
+        with mock.patch.object(build_mobile, "MAX_MOBILE_ARTICLES", 1):
+            sanitized = build_mobile.sanitize_feed(payload)
+        self.assertEqual([article["id"] for article in sanitized["articles"]], ["article-1"])
+
+    def test_public_source_freshness_is_exported_without_request_details(self):
+        payload = self.fixture()
+        payload["sources"][0].update({
+            "last_success_at": "2026-07-15T09:00:00+00:00", "used_stale_cache": True,
+            "etag": "private-validator", "last_error": "private-request-detail",
+        })
+        result = build_mobile.sanitize_feed(payload)
+        self.assertEqual(result["sources"][0]["last_success_at"], "2026-07-15T09:00:00+00:00")
+        self.assertTrue(result["sources"][0]["used_stale_cache"])
+        self.assertNotIn("private-validator", str(result))
+        self.assertNotIn("private-request-detail", str(result))
 
     def test_mobile_offline_cache_requires_current_feed_schema(self):
         javascript = (MODULE_PATH.parent / "site" / "app.js").read_text(encoding="utf-8")
@@ -364,14 +577,28 @@ class MobileExportTests(unittest.TestCase):
         html = (site / "index.html").read_text(encoding="utf-8")
         javascript = (site / "app.js").read_text(encoding="utf-8")
         worker = (site / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('from "./domain.mjs"', javascript)
         self.assertIn('type="module"', html)
-        self.assertIn("app.js?v=20260811-v22", html)
-        self.assertIn("styles.css?v=20260811-v22", html)
-        self.assertIn('register("./sw.js?v=20260811-v22")', javascript)
-        self.assertIn('const CACHE_NAME = "cg-signal-mobile-v22"', worker)
-        self.assertIn("app.js?v=20260811-v22", worker)
-        self.assertIn("./domain.mjs", worker)
+        revision = re.search(r'app\.js\?v=(\d+-v(\d+))"', html)
+        self.assertIsNotNone(revision)
+        version, sequence = revision.groups()
+        self.assertGreaterEqual(int(sequence), 26)
+        self.assertIn(f"styles.css?v={version}", html)
+        self.assertIn(f'register("./sw.js?v={version}")', javascript)
+        self.assertIn(f'const CACHE_NAME = "cg-signal-mobile-v{sequence}"', worker)
+        for asset in ("app.js", "styles.css", "sw.js"):
+            self.assertIn(f"{asset}?v={version}", worker)
+        selector = (MODULE_PATH.parents[1] / "static" / "mobile-view.mjs").read_text(encoding="utf-8")
+        for module in ("domain.mjs", "mobile-view.mjs", "feed-list.mjs"):
+            specifier = f'"./{module}?v={version}"'
+            self.assertIn(f"from {specifier}", javascript)
+            self.assertIn(specifier, worker)
+        self.assertIn(f'from "./domain.mjs?v={version}"', selector)
+        self.assertIn('fetch("./feed.json", { cache: "no-store", signal: controller.signal })', javascript)
+        self.assertNotIn("reload(", javascript)
+        self.assertIn(".then(async (response) =>", worker)
+        self.assertIn("const cache = await caches.open(CACHE_NAME);", worker)
+        self.assertIn("await cache.put(event.request, response.clone());", worker)
+        self.assertIn('headers.set("X-CG-Signal-Offline", "1")', worker)
 
     def test_mobile_shell_keeps_inline_controls_reachable(self):
         site = MODULE_PATH.parent / "site"
@@ -389,7 +616,6 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn('data-source-option', javascript)
         self.assertIn("function syncControlValues()", javascript)
         self.assertNotIn("function openExplore", javascript)
-        self.assertIn("function renderSourceButtons()", javascript)
         self.assertIn(".source-button", styles)
         self.assertIn(".header-search", styles)
         self.assertIn('id="scroll-top-button"', html)
@@ -440,7 +666,6 @@ class MobileExportTests(unittest.TestCase):
         self.assertNotIn("Add RSS", html)
         self.assertIn('disabledSources: "cg-signal-mobile:disabled-sources"', javascript)
         self.assertIn("function persistDisabledSources()", javascript)
-        self.assertIn("function articleHasEnabledSource(article)", javascript)
         self.assertNotIn("if (article.source_id) return !state.disabledSources", javascript)
         self.assertIn("function renderSourceManager()", javascript)
         self.assertNotIn("resultCount", javascript)
@@ -477,18 +702,13 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn('data-time-window="quarter"', html)
         self.assertIn('data-time-window="all"', html)
         self.assertIn('timeWindow: "cg-signal-mobile:time-window"', javascript)
-        self.assertIn("function articleWithinTimeWindow(article)", javascript)
-        self.assertIn("function storyListMarkup(articles)", javascript)
+        self.assertIn('id="new-stories"', html)
+        self.assertIn('id="more-stories"', html)
         self.assertIn("function readCachedFeed()", javascript)
         self.assertIn("applyFeed(cached)", javascript)
-        self.assertIn("cg-signal-mobile-v22", service_worker)
-        self.assertIn("styles.css?v=20260811-v22", service_worker)
-        self.assertIn("app.js?v=20260811-v22", service_worker)
         self.assertIn("./domain.mjs", service_worker)
-        self.assertIn("sw.js?v=20260811-v22", javascript)
-        self.assertIn("sw.js?v=20260811-v22", service_worker)
         self.assertIn("fetch(event.request)", service_worker)
-        self.assertIn("return articles.map(storyMarkup).join", javascript)
+        self.assertIn("feedList.render(articles", javascript)
         self.assertNotIn("function articleRecencyBucket(article)", javascript)
         self.assertNotIn("Last 24 hours", javascript)
         self.assertNotIn("Last 3 days", javascript)
@@ -501,7 +721,7 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn(".bottom-nav", styles)
         self.assertIn('data-view="latest"', html)
         self.assertIn('data-view="pinned"', html)
-        self.assertIn('view: "latest"', javascript)
+        self.assertIn('view: saved.view === "pinned" ? "pinned" : "latest"', javascript)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", styles)
 
 
