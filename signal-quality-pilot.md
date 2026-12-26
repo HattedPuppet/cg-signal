@@ -73,27 +73,34 @@ reviewer. Some articles with mixed angles could reasonably fit another lane.
 
 | Measure | Published revision 4 | Revision 5 replay |
 | --- | ---: | ---: |
-| Lane agreement | 1,298 / 1,482 | 1,412 / 1,482 |
-| Tech precision | 322 / 377 | 369 / 387 |
-| Tech recall | 322 / 395 | 369 / 395 |
-| Industry precision | 917 / 1,013 | 958 / 1,001 |
+| Lane agreement | 1,298 / 1,482 | 1,414 / 1,482 |
+| Tech precision | 322 / 377 | 371 / 389 |
+| Tech recall | 322 / 395 | 371 / 395 |
+| Industry precision | 917 / 1,013 | 958 / 999 |
 | Industry recall | 917 / 981 | 958 / 981 |
 | Business recall | 59 / 106 | 85 / 106 |
-| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 13 / 389 |
+| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 12 / 391 |
 
 The first rule changes were developed on the newest 1,000 stories. On the
 500 older stories, agreement went from 425 to 442 of 495 clear cases before
 any follow-up fixes. The full replay above includes fixes informed by those
 errors.
 
-A separate rules-only check used 120 stories from an August 10 export after
-excluding overlapping headlines and test examples. Four were ambiguous. The
-old rules matched 90 of 116 clear stories and the first pass matched 97.
-Three regressions included a career event and two book announcements. After
-fixes informed by that check, the same sample matched 112 of 116. Neither
-final score estimates accuracy on unseen articles.
+Two earlier sets of public-source stories provided checks of the local rules
+without Qwen. After excluding overlapping headlines and test examples, the
+August 10 export had 120 stories and the December 1 cache had 154. Four in
+each set were ambiguous. The first pass on each set was scored before using
+its errors to refine the rules.
 
-Measure future accuracy on a fresh, separately labeled release.
+| Rules only | Revision 4 | First pass | After fixes |
+| --- | ---: | ---: | ---: |
+| August 10 | 90 / 116 | 97 / 116 | 112 / 116 |
+| December 1 | 109 / 150 | 115 / 150 | 123 / 150 |
+
+The remaining misses include conference coverage, company news and production
+stories. A story can be eligible for model review and still go unreviewed
+because of age or limited capacity. Measure future accuracy on a fresh,
+separately labeled release. The final scores include tuning on these stories.
 Keep public excerpts and raw model responses out of Git.
 
 ## Local review queue for a public release

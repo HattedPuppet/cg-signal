@@ -47,6 +47,10 @@ class LaneClassificationTests(unittest.TestCase):
             "『Blender 5.3』正式リリース",
             "『Blender5.3』正式リリース",
             "『Houdini 21.0』正式リリース",
+            "『Houdini 21.0』体験版を配信",
+            "『Maya 2027』体験版の配信を開始",
+            "Steamで無料3Dモデリングツール『Clay』配信開始",
+            "作家によるBlender向けアドオン「Stone」がリリース",
             "『Maya 2027』正式リリース",
             "『ZBrush』を配信開始",
             "無料ツール『Rig Kit』を配信開始",
@@ -77,6 +81,8 @@ class LaneClassificationTests(unittest.TestCase):
             "Co-op shooter built in Unity 7 launches next month",
             "Unity 7-powered RPG comes to Steam",
             "Unity 7で開発した『空の島』正式リリース",
+            "Unity 7で開発した「空の島」正式リリース",
+            "Unity 7で開発した『空の島』がリリース",
             "Godot 4によるローグライク『空の島』正式リリース",
             "『島』大型アプデでゲームエンジンを刷新",
             "3Dモデルをなでられるアプリ『海辺』配信開始",
@@ -84,12 +90,35 @@ class LaneClassificationTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(classify_lane(title, "Rendering powered by a new tool", "80-level"), "Industry")
 
+    def test_production_subject_outweighs_event_words(self):
+        for title in (
+            "Source code released for the indie game",
+            "Shader optimization for the next RPG patch",
+            "VFX techniques for the new RPG trailer",
+            "Motion capture for a game trailer",
+            "Motion capture for the new gameplay trailer",
+            "How a shader was made for a new gameplay trailer",
+            "Making the game trailer in Unreal Engine 5",
+            "ゲームの体験版に合わせてHoudiniでのVFX制作を解説",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "80-level"), "Tech & Development")
+
     def test_event_and_book_announcements_depend_on_what_they_offer(self):
         cases = (
             ("制作会社の採用基準を聞ける中途向け転職イベントが開催", "Business"),
             ("ゲームの開発環境を紹介する合同採用イベント", "Business"),
+            ("エンジニアの採用コストを企業に調査", "Business"),
+            ("復刻ゲームが権利問題で一時販売停止", "Business"),
+            ("会員の個人情報が漏えい", "Business"),
             ("Registration opens for SIGGRAPH Asia", "Industry"),
+            ("Games made in Unreal Engine 5 nominated at the Game Awards", "Industry"),
+            ("ツクールで作ったゲームを大募集。フェスで試遊も", "Industry"),
             ("ゲーム業界イベントでの講演タイムテーブル発表", "Industry"),
+            ("ゲーム制作ツールがLive2Dをサポート。作品コンテストも開催", "Tech & Development"),
+            ("書籍『ゲームデザイン入門』が発売", "Tech & Development"),
+            ("ゲームデザインを教える新著『考える力』が発売", "Tech & Development"),
+            ("書籍『島の冒険』公式ファンブック発売", "Industry"),
             ("『海辺』攻略本がセール中。開発秘話も収録", "Industry"),
             ("背景アートの書籍『ゲーム用の木のつくり方』が発売", "Tech & Development"),
             ("SIGGRAPH Asia research paper on lighting", "Tech & Development"),

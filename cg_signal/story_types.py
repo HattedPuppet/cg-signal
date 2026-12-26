@@ -26,9 +26,16 @@ _BREAKDOWN = re.compile(
     r"filming process|production process|learning content|art and tech of)\b"
     r"|チュートリアル|メイキング|制作(?:事例|工程|過程|手法|の裏側|の舞台裏)|実装方法"
     r"|(?:作|つく)り(?:方|かた)|描き(?:方|分け)|技法書|指南書|講演(?:資料|動画|アーカイブ)|活用事例|設計(?:思想|哲学)"
-    r"|(?:手法|方法|技術|仕組み|裏技|実装).{0,12}解説|(?:開発|撮影|制作|復刻)の舞台裏"
+    r"|(?:手法|方法|技術|仕組み|裏技|実装|最適化|制作|モデリング).{0,12}解説|(?:開発|撮影|制作|復刻)の舞台裏"
     r"|(?:映像|ゲーム|3d|cg)制作.{0,30}(?:学べる|試してみた)"
     r"|\b(?:animation work|how to (?:implement|animate|model)|(?:rendering|vfx|shader) workflow)\b"
+    r"|\b(?:motion capture|vfx|lighting|shaders?|rigging|rendering|compositing)"
+    r"(?: techniques?| work| optimization)? (?:for|used in)\b"
+    r"|^(?:how|making|creating|building)\b.{0,80}\b(?:shader|trailer|rig|lighting|vfx|animation)\b"
+)
+_GUIDE = re.compile(r"書籍|新著|入門書|教科書|解説書|実践ガイド")
+_GUIDE_SUBJECT = re.compile(
+    r"ゲーム(?:デザイン|制作|開発)|3dcg|プログラミング|モデリング|レンダリング|シェーダー|リギング|アニメーション撮影"
 )
 _INSTRUCTION = re.compile(
     r"^(?:(?:here['’]s |see )?how |making |building |creating |recreating |crafting |learn )"
@@ -51,7 +58,7 @@ _VERSIONED_PRODUCT = re.compile(
 )
 _UPDATE = re.compile(
     r"\b(?:releases?|released|updates?|launch(?:es|ed)?|beta|preview|available|out now|adds?)\b"
-    r"|リリース|公開|登場|配布|提供開始|配信開始|発売|発表|新機能|無料化|追加|刷新|対応|アップデート|更新|アプデ|ベータ"
+    r"|リリース|公開|登場|配布|提供開始|配信開始|体験版|発売|発表|新機能|無料化|追加|刷新|対応|アップデート|更新|アプデ|ベータ"
     r"|\d+\.\d+(?:\.\d+)?\s*\||無料コンテンツ"
 )
 
@@ -69,7 +76,7 @@ def explicit_tech_angle(headline: str) -> str | None:
     """Use only strong signals here. This also affects the broad lane."""
     if _PAPER.search(headline):
         return RESEARCH
-    if _BREAKDOWN.search(headline):
+    if _BREAKDOWN.search(headline) or (_GUIDE.search(headline) and _GUIDE_SUBJECT.search(headline)):
         return TUTORIALS
     if has_tool_noun(headline) or _VERSIONED_PRODUCT.search(headline):
         return TOOLS

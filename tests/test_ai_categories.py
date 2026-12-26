@@ -83,6 +83,18 @@ class AiCategoriesTests(unittest.TestCase):
         self.assertEqual(result["articles"][:3], [game, named, patch])
         self.assertEqual(result["articles"][3]["story_type_source"], "model")
 
+    def test_trials_and_production_stories_preserve_technical_labels(self):
+        from cg_signal.story_types import tech_story_type
+        titles = ("『Maya 2027』体験版の配信を開始", "Steamで無料3Dモデリングツール『Clay』配信開始",
+                  "Shader optimization for the next RPG patch", "Motion capture for a game trailer")
+        for title in titles:
+            with self.subTest(title=title):
+                row = story(1, title=title, summary="", lane=ai.classify_lane(title, "", "test"),
+                            story_type=tech_story_type(title), story_type_source="rules")
+                self.assertEqual(row["lane"], "Tech & Development")
+                if row["story_type"] != ai.TUTORIALS:
+                    self.assertIsNotNone(ai.review_priority(row, ai.evidence_for(row)))
+
     def test_reservations_share_a_utc_limit_across_requests_and_preserve_cached_decisions(self):
         from mobile.ai_duplicates import PROMPT as group_prompt
         with TemporaryDirectory() as directory, patch("builtins.print"):
