@@ -125,12 +125,15 @@ the feed. The separate local desktop dashboard keeps its own saved articles
 in SQLite.
 
 **今日の要点 / Daily brief** opens on the last 24 hours in both readers.
-**Today** and **Yesterday** use Japan time. Skim up to three specific details
-from the loaded feed. Tap any note to open the original, or expand the list
-of source headlines. The public release can include short, labeled AI notes
-with supporting text from a publisher's excerpt. Check the linked source
-before relying on a generated detail. Where a note is unavailable, both
-readers select an original excerpt. The brief respects hidden sources,
+**Today** and **Yesterday** use Japan time. Check the mix of technical,
+industry and business stories across the selected period. When two articles
+address the same production decision, a short comparison links to both.
+Up to three individual notes highlight practical constraints, measurements
+and industry consequences beyond the titles. Tap a note to open the original.
+If the feed supplies only headlines, the reader shows those separately.
+The public release labels generated comparisons and notes. Each one requires
+supporting text from each linked publisher. Check the originals before
+relying on an interpretation. The brief respects hidden sources,
 ignores temporary search and category filters, and works with a cached feed.
 Opening it never calls an AI service. Check the feed timestamp for delays.
 

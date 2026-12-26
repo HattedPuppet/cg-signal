@@ -48,6 +48,70 @@ class ReadingTipsTests(unittest.TestCase):
         selected = brief.candidates(release(*pool), NOW)
         self.assertEqual([row["id"] for row, _ in selected], ["28", "26", "24", "22", "20", "29", "27", "25"])
 
+    def test_clipped_collector_tail_cannot_support_a_fresh_or_cached_note(self):
+        for first, tail in [("動作環境はWindowsとLinuxです。", "試作ツールはすべての環境で商用利用が可能"),
+                            ("Windows and Linux are supported.", "Commercial use is allowed without a license")]:
+            summary = first + " " + "🎬" * (897 - len(first + tail)) + "。 " + tail
+            self.assertEqual(len(summary), 900)
+            info = brief.full_evidence(story(summary=summary))
+            self.assertIn(first, info["excerpt"])
+            self.assertNotIn(tail, brief.evidence_window(info))
+            self.assertFalse(brief.validated_tip({**TIP, "quote": tail}, info))
+            self.assertEqual(brief.full_evidence(story(summary=tail))["excerpt"], tail)
+
+    def test_one_long_sentence_is_not_cut_at_the_model_budget_or_reused_from_cache(self):
+        for phrase, missing in [("このアプリは商用利用が可能", "なのは有料版に限られます。"),
+                                ("This app allows commercial use", " on the paid tier only.")]:
+            summary = "x" * (240 - len(phrase)) + phrase + missing
+            info = brief.full_evidence(story(summary=summary))
+            self.assertEqual(brief.evidence_window(info), "")
+            self.assertFalse(brief.candidates(release(story(summary=summary)), NOW))
+            self.assertFalse(brief.validated_tip({**TIP, "quote": phrase}, info))
+
+    def test_window_finds_specific_later_evidence_without_expanding_the_request(self):
+        intro = "This release includes a new demo scene for artists. " * 8
+        result = "A single RTX 4090 renders the sequence at 60 fps without a cache."
+        rows = [story(summary=intro + result), story(id="promo", title="PCセール開催中", priority_score=100),
+                story(id="industry", lane="Industry", summary="Every sale funds the archive. Revenue pays for digitization."),
+                story(id="teaser", lane="Industry", priority_score=90)]
+        pool = brief.candidates(release(*rows), NOW)
+        self.assertEqual([row["id"] for row, _ in pool], ["animation", "industry", "teaser"])
+        window = pool[0][1]["excerpt"]
+        self.assertLessEqual(len(window), 240)
+        self.assertIn(result, window)
+        self.assertIn(window, rows[0]["summary"])
+        self.assertFalse(brief.candidates(release(story(summary=intro + result, related=[{}])), NOW))
+
+    def test_comparison_needs_distinct_current_sources_and_survives_only_while_both_match(self):
+        other = story(id="scene", title="Scene reconstruction",
+                      summary="It reconstructs a scene from footage instead of tracking a skeleton.")
+        sources = [{"id": "a1", "quote": TIP["quote"]}, {"id": "a2", "quote": "reconstructs a scene"}]
+        lead = {"ja": "カメラ映像から歩幅を追う方法と、シーンを復元する方法がある。",
+                "en": "The camera can track a stride or reconstruct the scene.", "sources": sources}
+        items = {"a1": INFO, "a2": brief.full_evidence(other)}
+        self.assertTrue(brief.validated_lead(lead, items))
+        for invalid in ([sources[0]] * 2, [sources[0]], [sources[0], {**sources[1], "id": "a3"}],
+                        [sources[1], {**sources[0], "quote": sources[1]["quote"]}], [None, {}]):
+            self.assertFalse(brief.validated_lead({**lead, "sources": invalid}, items))
+        self.assertFalse(brief.validated_lead({**lead, "en": "There are 37 cameras for this project."}, items))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "tips.json"
+            first = story(summary=INFO["excerpt"] + " Camera routing is supported without a cable.", priority_score=99)
+            feed = release(first, other)
+
+            def run(items, **options):
+                reply = response(TIP)
+                reply["result"]["choices"][0]["message"]["content"] = json.dumps({"lead": lead, "tips": [TIP]})
+                return reply
+
+            current = brief.build_brief(feed, path, run)
+            self.assertEqual([ref["id"] for ref in current["brief_leads"][0]["sources"]], ["animation", "scene"])
+            self.assertEqual(brief.build_brief(feed, path, None), current)
+            self.assertNotIn("brief_leads", brief.build_brief(release(first), path, None))
+            for change in ({"cluster_size": 2}, {"summary": "Removed the quote."}, {"ai_grouped_into": "other"}):
+                checked = brief.build_brief(release(first, {**other, **change}), path, None)
+                self.assertEqual(checked, {"reading_tips": current["reading_tips"]})
+
     def test_one_shared_request_then_cached_until_evidence_expires_or_changes(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "tips.json"
@@ -62,13 +126,13 @@ class ReadingTipsTests(unittest.TestCase):
 
             published = story(notes="private")
             original = release(published)
-            tips = brief.reading_tips(original, path, run)
-            self.assertEqual(tips, [{**TIP, "id": "animation"}])
+            tips = brief.build_brief(original, path, run)
+            self.assertEqual(tips, {"reading_tips": [{**TIP, "id": "animation"}]})
             updated = release(published, story(id="new"), now=NOW + timedelta(hours=7))
-            self.assertEqual(brief.reading_tips(updated, path, run), tips)
-            self.assertEqual(brief.reading_tips(updated, path, None), tips)
-            self.assertEqual(brief.reading_tips(release(story(summary="New excerpt")), path, run), [])
-            self.assertEqual(brief.reading_tips(release(published, now=NOW + timedelta(days=2)), path, run), [])
+            self.assertEqual(brief.build_brief(updated, path, run), tips)
+            self.assertEqual(brief.build_brief(updated, path, None), tips)
+            self.assertEqual(brief.build_brief(release(story(summary="New excerpt")), path, run), {})
+            self.assertEqual(brief.build_brief(release(published, now=NOW + timedelta(days=2)), path, run), {})
             self.assertEqual(len(requests), 1)
 
     def test_failures_are_bounded_and_dont_publish_unverified_copy(self):
@@ -80,11 +144,11 @@ class ReadingTipsTests(unittest.TestCase):
                 attempts.append(1)
                 raise ValueError("Daily estimate exhausted")
 
-            self.assertFalse(brief.reading_tips(release(story()), path, run))
-            self.assertFalse(brief.reading_tips(release(story()), path, run))
+            self.assertFalse(brief.build_brief(release(story()), path, run))
+            self.assertFalse(brief.build_brief(release(story()), path, run))
             self.assertEqual(len(attempts), 1)
             later = release(story(), now=NOW + timedelta(hours=8))
-            self.assertFalse(brief.reading_tips(later, path, run))
+            self.assertFalse(brief.build_brief(later, path, run))
             self.assertEqual(len(attempts), 2)
             self.assertFalse(brief.responses({"success": False, **response(TIP)}))
             self.assertFalse(brief.responses(response(TIP, TIP, TIP, TIP)))

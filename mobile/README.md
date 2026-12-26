@@ -67,11 +67,15 @@ borrow one unused classification request after labels are assigned. It uses
 the same daily estimate and limits attempts to once per eight hours via the
 publisher's Actions cache. A cache miss can reset the estimate. No new model
 credentials or reader-side requests are needed. The prompt gets only the
-public title, excerpt and lane under temporary IDs. A generated tip needs a
-matching quote from the excerpt that adds information beyond the headline.
-This verifies provenance but cannot prove the paraphrase is correct. The
-reader labels AI notes, links to the publisher and falls back to relevant
-original sentences if evidence is missing or the model is unavailable.
+public title, excerpt and lane under temporary IDs. Each excerpt uses up
+to 240 contiguous characters, favoring measurements and production constraints.
+The same request can produce a comparison of two stories and individual notes.
+A comparison requires a separate supporting quote from each story. The
+publisher rechecks the text on each release. The reader rechecks both sources
+against the selected period and source preferences. A match establishes
+provenance but cannot prove the interpretation. Without AI the reader can
+still compare named tools that share a workflow and select intact passages.
+No general trend is inferred from a software tag count.
 The release copy alone carries these tips. Baseline history, the separate
 `briefing.json` artifact and bookmark lookup records remain unchanged.
 

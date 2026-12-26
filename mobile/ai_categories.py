@@ -353,15 +353,16 @@ def main() -> None:
         if not n and not pairs:
             parser.exit(2, "No validated AI categories or groups; use the baseline release.\n")
         if not args.skip_categories:
-            from mobile.ai_brief import reading_tips
+            from mobile.ai_brief import build_brief
             # Tips must never displace classification or risk the publisher's
             # 80-second deadline. All attempts share the existing reservation.
             spare = category_calls < MAX_REQUESTS and monotonic() - started < 55
             try:
-                tips = reading_tips(enriched, args.cache.with_name("ai-brief.json"), run if spare else None)
-                if tips:
-                    enriched = {**enriched, "reading_tips": tips}
-                    print(f"Included {len(tips)} excerpt-backed reading tips.")
+                brief = build_brief(enriched, args.cache.with_name("ai-brief.json"), run if spare else None)
+                if brief:
+                    enriched = {**enriched, **brief}
+                    print(f"Included {len(brief.get('reading_tips', []))} excerpt-backed reading tips "
+                          f"and {len(brief.get('brief_leads', []))} two-story comparisons.")
             except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
                 print("No optional reading tips. The reader can still use the published excerpts.")
         create_release(args.source, args.output, enriched)
