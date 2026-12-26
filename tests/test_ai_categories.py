@@ -72,6 +72,10 @@ class AiCategoriesTests(unittest.TestCase):
         for cache in ({}, bad_cache):
             self.assertEqual(ai.review_queue(original, cache), ({}, []))
             self.assertEqual(ai.classify(original, cache, lambda *a, **kw: self.fail("Unneeded call")), original)
+        for ending in ("。", "！", "!", "、制作に活用可能"):
+            with self.subTest(ending=ending):
+                row = {**rows[-1], "title": rows[-1]["title"] + ending}
+                self.assertIsNone(ai.review_priority(row, ai.evidence_for(row)))
 
     def test_related_tools_revenue_and_code_mentions_can_still_be_reviewed(self):
         rows = [

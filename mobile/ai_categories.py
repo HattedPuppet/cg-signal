@@ -152,7 +152,7 @@ _RETAIL_OFFER = re.compile(r"福[袋箱]|初売り|\blucky bags?\b")
 _PURCHASE_DETAILS = re.compile(r"価格|中身|応募|抽選|先着|予約|セール|\b(?:prices?|preorders?|on sale)\b")
 _IMPLEMENTATION = re.compile(r"(?<![a-z])(?:sdk|api)(?![a-z])|実装|自動化|\bintegration\b")
 _SOURCE_RELEASE = re.compile(
-    r"ソースコード(?:を|が)(?:github|gitlab)(?:で|にて|上で)公開(?:[。！、]|$)"
+    r"ソースコード(?:を|が)(?:github|gitlab)(?:で|にて|上で)公開(?:[。!、]|$)"
     r"|\b(?:released|published) (?:the |its )?source code on (?:github|gitlab)\b"
 )
 _DISPUTED_RELEASE = re.compile(r"無断|流出|否定|見送り|誤報|撤回|\b(?:never|not|denies|leaked|unauthorized)\b")
