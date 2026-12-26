@@ -144,6 +144,20 @@ _MIXED_SUBJECTS = re.compile(
 )
 
 
+_ACCOUNT_CHECK = re.compile(
+    r"(?:開発者|パブリッシャー)(?:アカウント)?の(?:本人確認|身元確認)"
+    r"|\b(?:developer|publisher) (?:account |identity )?verification\b"
+)
+_RETAIL_OFFER = re.compile(r"福[袋箱]|初売り|\blucky bags?\b")
+_PURCHASE_DETAILS = re.compile(r"価格|中身|応募|抽選|先着|予約|セール|\b(?:prices?|preorders?|on sale)\b")
+_IMPLEMENTATION = re.compile(r"(?<![a-z])(?:sdk|api)(?![a-z])|実装|自動化|\bintegration\b")
+_SOURCE_RELEASE = re.compile(
+    r"ソースコード(?:を|が)(?:github|gitlab)(?:で|にて|上で)公開(?:[。！、]|$)"
+    r"|\b(?:released|published) (?:the |its )?source code on (?:github|gitlab)\b"
+)
+_DISPUTED_RELEASE = re.compile(r"無断|流出|否定|見送り|誤報|撤回|\b(?:never|not|denies|leaked|unauthorized)\b")
+
+
 def review_priority(row: dict, data: dict) -> int | None:
     """Lower numbers go first. Keep clear tutorials and consumer news local."""
     title = headline_text(data["title"])
@@ -153,6 +167,11 @@ def review_priority(row: dict, data: dict) -> int | None:
     if data["excerpt"] and classify_lane(title, "", row.get("source_id", "")) != lane:
         return 0
     if lane == "Industry":
+        # Account administration is not a development tool. A shopping guide
+        # listing retail prices does not report company financial results.
+        consumer = _ACCOUNT_CHECK.search(title) or (_RETAIL_OFFER.search(title) and _PURCHASE_DETAILS.search(title))
+        if consumer and not explicit_tech_angle(title) and not _IMPLEMENTATION.search(title):
+            return None
         if re.search(r"開発(?:者|秘話|事例|手法)|実装方法|技術|制作工程|解説|裏側|制作手法|技法書|入門書|新機能"
                      r"|making|behind|breakdown|workflow|how to", title):
             return 1
@@ -164,6 +183,10 @@ def review_priority(row: dict, data: dict) -> int | None:
             return None
         return 2
     angle = explicit_tech_angle(title)
+    # A source release remains useful to developers even if the game ended.
+    if (lane == "Tech & Development" and row.get("story_type") == TOOLS
+            and _SOURCE_RELEASE.search(title) and not _DISPUTED_RELEASE.search(title)):
+        return None
     if lane == "Tech & Development" and angle == TUTORIALS and row.get("story_type") == TUTORIALS:
         return None
     return 1 if lane == "Business" or not angle else 2
