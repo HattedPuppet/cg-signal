@@ -883,6 +883,48 @@ test("public brief adapts to phone and wide screens, respects source settings an
   await expectCleanBrowser(guards);
 });
 
+test("Japanese brief groups distinct topics on both layouts when publisher text is sparse", async ({ page }) => {
+  const guards = await installBrowserGuards(page);
+  const url = fixtureUrls.mobile_url;
+  const payload = await (await page.request.get(url + "feed.json")).json();
+  const sample = payload.articles.find(row => row.id === "smoke-unreal-article");
+  const titles = ["Cloud Lab | ボリューム雲を作る", "樹木生成ツール「Forest」公開",
+    "新作の体験版を配信", "ベータテストが決定", "春に早期アクセスへ"];
+  const now = Date.parse("2026-12-26T12:00:00+09:00");
+  await page.clock.setFixedTime(new Date(now));
+  payload.generated_at = new Date(now).toISOString();
+  payload.articles = titles.map((title, i) => ({ ...sample, title, id: "topic-" + i,
+    url: "https://example.test/topic-" + i, summary: "", published_at: new Date(now - 60_000 * (i + 1)).toISOString(),
+    lane: i < 2 ? "Tech & Development" : "Industry" }));
+  await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.goto(url + "?lang=ja");
+  await page.locator(".bottom-nav [data-open-brief]").click();
+  const dialog = page.locator("#daily-brief");
+  const groups = dialog.locator(".brief-coverage");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).locator("summary")).toContainText("背景の作り方（記事2件）");
+  await expect(groups.nth(0).locator("summary")).toContainText("雲の表現（Cloud Lab）、植生（Forest）");
+  await expect(groups.nth(1).locator("summary")).toContainText("試遊の動向（記事3件）");
+  for (const summary of await groups.locator("summary").all()) await summary.click();
+  await expect(groups.locator("a")).toHaveCount(5);
+  for (const { title, url } of payload.articles) {
+    await expect(groups.getByRole("link", { name: title })).toHaveAttribute("href", url);
+  }
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.locator('[data-period="yesterday"]').click();
+  await expect(groups).toHaveCount(0);
+  await dialog.locator(".brief-close").click();
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const preview = page.locator("#brief-preview .brief-coverage");
+  await expect(preview).toHaveCount(2);
+  await expect(preview.locator("a")).toHaveCount(5);
+  await page.locator("[data-language-toggle]").click();
+  await expect(preview.nth(1).locator("summary")).toContainText("Game previews (3 stories)");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expectCleanBrowser(guards);
+});
+
 test("the Japanese link, remembered language and in-place toggle keep original stories and pins", async ({ browser }) => {
   const context = await browser.newContext({ ...PIXEL_7, viewport: { width: 320, height: 690 },
     locale: "en-US", serviceWorkers: "block" });
