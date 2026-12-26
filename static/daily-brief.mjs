@@ -1,5 +1,5 @@
-import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v36";
-import { language, t, storyCount } from "./language.mjs?v=20261227-v36";
+import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v37";
+import { language, t, storyCount } from "./language.mjs?v=20261227-v37";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -166,7 +166,7 @@ function comparison(stories, leads) {
 // Repeated editorial angles across the full window, independent of the
 // three reading notes. Require different angles and expose the matching
 // articles so a reader can inspect the pattern, including headline-only RSS.
-const coverage = [
+const industryTopics = [
   ["Film and TV distribution", "映像の配信・放送", [
     [/月額.{0,30}配信|配信サービス.{0,24}月額|subscription streaming/iu, "subscriptions", "月額配信"],
     [/無料(?:で)?配信.{0,32}(?:期間|まで|限定)|期間限定.{0,10}無料配信|stream free until/iu, "limited free streaming", "期間限定の無料配信"],
@@ -175,11 +175,13 @@ const coverage = [
     [/特番.{0,50}(?:放送|配信)|記念番組.{0,30}(?:放送|配信)/u, "special programs", "特別番組"],
   ]],
   ["Studio decisions", "スタジオの動き", [
-    [/事業譲渡|買収|株式取得|acquisition|acquires?\b/iu, "acquisitions", "買収・事業譲渡"],
+    [/事業譲渡|買収|株式取得|\bacquisitions?\b|\bacquires?\b/iu, "acquisitions", "買収・事業譲渡"],
+    [/子会社化/u, "subsidiaries", "子会社化"],
     [/開発終了|開発中止|開発を中止|cancels? development/iu, "projects ending", "開発の終了・中止"],
     [/解雇|レイオフ|人員削減|layoffs?/iu, "staff cuts", "人員削減"],
     [/スタジオ.{0,6}(?:新設|開設|設立)|new studio/iu, "new studios", "スタジオ設立"],
     [/資金調達|出資を|raises? .{1,20} funding/iu, "funding", "資金調達"],
+    [/採用イベント|中途採用|新卒採用|社員募集|hiring event/iu, "hiring", "人材募集"],
   ]],
   ["Reaching new audiences", "作品の展開", [
     [/アニメ化|アニメ制作決定|anime adaptation/iu, "anime adaptations", "アニメ化"],
@@ -188,21 +190,82 @@ const coverage = [
     [/他機種|移植版|に移植|ported to/iu, "ports", "他機種への移植"],
     [/映画化|劇場版.{0,8}制作決定|film adaptation/iu, "films", "映画化"],
   ]],
+  ["Game previews", "試遊の機会", [
+    [/体験版|playable demo/iu, "demos", "体験版"],
+    [/(?:α|β|アルファ|ベータ|プレイ|ネットワーク|テクニカル)テスト|playtest|(?:closed|open) beta/iu, "playtests", "テストプレイ"],
+    [/早期アクセス|アーリーアクセス|early access/iu, "early access", "早期アクセス"],
+    [/試遊会|試遊出展|試遊ブース/u, "hands-on events", "試遊イベント"],
+  ]],
+  ["Live game operations", "ゲーム運営の動き", [
+    [/サービス(?:を)?(?:終了|停止)|shutting down (?:the )?servers/iu, "shutdowns", "サービス終了・停止"],
+    [/サービス(?:を)?再開|メンテナンス(?:が)?終了/u, "resumptions", "運営再開"],
+    [/大型(?:無料)?アプデ|大型アップデート|major update/iu, "major updates", "大型更新"],
+    [/(?:ゲーム|アプデ|アップデート|イベント|開幕|プレイ).{0,24}新シーズン|(?:新シーズン|シーズン[0-9０-９]+).{0,24}開幕/u, "new seasons", "新シーズン"],
+  ]],
+  ["Audience size", "作品への反響", [
+    [/(?:売上|販売|出荷|累計).{0,12}万本|万本(?:突破|を突破|を販売)|million copies/iu, "unit sales and shipments", "販売・出荷本数"],
+    [/同時接続|同接.{0,10}人|concurrent players/iu, "concurrent players", "同時接続者数"],
+    [/万(?:ダウンロード|DL)|million downloads/iu, "downloads", "ダウンロード数"],
+    [/興行収入|興収.{0,8}億|box office/iu, "box office", "興行収入"],
+  ]],
+  ["Launch timing", "発売・配信の時期", [
+    [/発売(?:日)?(?:を|が)?延期|リリース(?:を|が)?延期|release (?:date )?delayed/iu, "delays", "延期"],
+    [/発売日(?:が|を)?(?:発表|決定|判明|公開)|発売日(?:は|が|を)?.{0,20}に決定|release date (?:set|announced)/iu, "release dates", "発売日決定"],
+    [/発売(?:を)?開始|本日発売|本日.{0,10}発売|正式リリース|launches today/iu, "launches", "発売・正式配信"],
+  ]],
 ];
 
-function industryCoverage(stories) {
+const productionTopics = [
+  ["Environment art", "背景の作り方", [
+    [/地形(?:生成|制作|作成|を作)|terrain (?:generation|generator|creation|tools?)/iu, "terrain", "地形生成"],
+    [/岩(?:生成|や崖|を生成)|rock generator|procedural rocks?\b/iu, "rock formations", "岩・崖の造形"],
+    [/ボリューム雲|雲(?:素材|を生成|を作|や煙|の(?:表現|描画))|volumetric clouds?/iu, "clouds", "雲の表現"],
+    [/樹木|草木|植生|foliage|vegetation|tree generator/iu, "vegetation", "植生"],
+    [/大気散乱|空の(?:色|表現)|空が変わる|atmospheric scattering/iu, "sky and atmosphere", "空・大気の表現"],
+  ]],
+  ["Animating characters", "キャラクターを動かす工程", [
+    [/リギング|コントロールリグ|リグ(?:を|の|作成)|\brigging\b/iu, "rigging", "リギング"],
+    [/全身ポーズ|ポーズ(?:作成|を作)|ポージング|\bposing\b/iu, "posing", "ポーズ作成"],
+    [/モーションキャプチャ|motion capture|\bmocap\b/iu, "motion capture", "モーション収録"],
+    [/フェイシャル|表情(?:を|制御)|リップシンク|facial animation|lip.sync/iu, "facial animation", "表情・口の動き"],
+  ]],
+  ["From images to 3D", "画像から3Dへ", [
+    [/(?:画像|写真)から.{0,24}3D(?:モデル|メッシュ)|(?:image|photo).{0,12}to 3D model/iu, "models", "3Dモデル"],
+    [/(?:画像|写真)から.{0,24}3D(?:の世界|空間|シーン)|(?:image|photo).{0,12}to 3D scene/iu, "scenes", "3D空間"],
+    [/(?:画像|写真)から.{0,32}(?:3Dモーション|3Dポーズ)/u, "poses and motion", "姿勢・動きの復元"],
+  ]],
+  ["Tool licensing", "制作ツールの利用条件", [
+    [/オープンソース|open[ -]source/iu, "open source", "オープンソース"],
+    [/商用(?:利用|ライセンス)|commercial use/iu, "commercial use", "商用利用"],
+    [/月額|年額|買い切り|サブスク|perpetual licen[cs]e|subscription plan/iu, "pricing models", "料金体系"],
+  ]],
+  ["Rendering", "画づくりの手法", [
+    [/レイ(?:トレ|・トレーシング)|パストレーシング|\b(?:ray|path)[ -]?tracing/iu, "ray and path tracing", "光線追跡"],
+    [/シェーダー|シェーディング|shader|shading/iu, "shading", "シェーディング"],
+    [/(?<!コピー|シナリオ|ストーリー)ライティング|照明設定|\blighting\b/iu, "lighting", "ライティング"],
+    [/テクスチャ|texturing|textures?\b/iu, "textures", "テクスチャ"],
+    [/超解像|アップスケーリング|super resolution|upscaling/iu, "upscaling", "超解像"],
+    [/間接光|グローバルイルミネーション|global illumination|indirect lighting/iu, "indirect light", "間接光"],
+  ]],
+];
+
+function coverage(stories, topics, { minimum = 3, nameExamples = false } = {}) {
   let best = null;
-  for (const [en, ja, patterns] of coverage) {
-    const labels = new Set(), articles = [];
+  for (const [en, ja, patterns] of topics) {
+    const labels = new Map(), articles = [];
     for (const article of stories) {
-      if (article.lane === TECH || promotion.test(article.title) || negated.test(article.title)) continue;
       const hit = patterns.find(([match]) => match.test(article.title));
       if (!hit) continue;
-      labels.add(hit);
+      const name = nameExamples ? nameOf(article) : "";
+      if (!labels.has(hit)) labels.set(hit, "");
+      if (name && name.length <= 20 && !labels.get(hit)) labels.set(hit, name);
       articles.push(article);
     }
-    if (labels.size < 2 || articles.length < 3 || articles.length <= (best?.articles.length || 0)) continue;
-    const examples = patterns.filter(hit => labels.has(hit)).slice(0, 3).map(([, en, ja]) => t(en, ja));
+    if (labels.size < 2 || articles.length < minimum || articles.length <= (best?.articles.length || 0)) continue;
+    const angles = patterns.filter(hit => labels.has(hit)).slice(0, 3);
+    const names = angles.map(angle => labels.get(angle));
+    const named = names.every(Boolean) && new Set(names).size === names.length && names.join("").length <= 34;
+    const examples = angles.map(([, en, ja], i) => named ? t(`${en} (${names[i]})`, `${ja}（${names[i]}）`) : t(en, ja));
     best = { label: t(en, ja), examples: examples.join(t(", ", "、")) +
       (labels.size > examples.length ? t(" and more", "など") : ""), articles };
   }
@@ -318,12 +381,17 @@ export function dailyBrief(articles, { period = "day", now = Date.now(), muted =
   // list of originals available without presenting headlines as reading tips.
   const sources = picks.length ? picks.map(entry => entry.article) : stories.slice(0, 3);
   const theme = comparison(stories, leads);
+  const eligibleTitles = stories.filter(row => !promotion.test(row.title) && !negated.test(row.title) &&
+    !/見送|撤回|誤報|デマ|噂|禁止|不可|(?<!開発)中止|\b(?:rumou?rs?|denies|cancelled|canceled|forbidden|prohibited)\b/iu.test(row.title));
+  const production = theme ? null : coverage(eligibleTitles.filter(row => row.lane === TECH), productionTopics,
+    { minimum: 2, nameExamples: true });
+  const industry = coverage(eligibleTitles.filter(row => row.lane !== TECH), industryTopics);
   const breakdown = [];
   for (const [lane, label] of LANES) {
     const count = stories.filter(story => story.lane === lane).length;
     if (count) breakdown.push(`${t(label)} ${count}`);
   }
-  return { range, total: stories.length, picks, sources, breakdown, theme, industry: industryCoverage(stories) };
+  return { range, total: stories.length, picks, sources, breakdown, theme, production, industry };
 }
 
 function node(tag, className, text) {
@@ -372,14 +440,14 @@ function themeLine(theme) {
 function overviewLines(container, brief) {
   if (brief.breakdown.length > 1) container.append(node("p", "brief-mix", brief.breakdown.join("  ·  ")));
   if (brief.theme) container.append(themeLine(brief.theme));
-  if (!brief.industry) return;
-  const { label, examples, articles } = brief.industry;
-  const group = node("details", "brief-coverage");
-  const summary = node("summary", "");
-  summary.append(node("strong", "", `${label} (${articles.length})`), " ", examples);
-  group.append(summary);
-  for (const article of articles) group.append(sourceLink(article, article.title));
-  container.append(group);
+  for (const { label, examples, articles } of [brief.production, brief.industry].filter(Boolean)) {
+    const group = node("details", "brief-coverage");
+    const summary = node("summary", "");
+    summary.append(node("strong", "", label + t(` (${storyCount(articles.length)})`, `（記事${articles.length}件）`)), " ", examples);
+    group.append(summary);
+    for (const article of articles) group.append(sourceLink(article, article.title));
+    container.append(group);
+  }
 }
 
 function note({ article, text, subject, ai }, compact = false) {
@@ -486,7 +554,7 @@ export function installDailyBrief(read, { preview = null } = {}) {
     const brief = dailyBrief(payload.articles, { muted, tips: payload.reading_tips, leads: payload.brief_leads });
     overviewLines(preview, brief);
     for (const pick of brief.picks.slice(0, 2)) preview.append(note(pick, true));
-    if (!brief.picks.length && !brief.theme && !brief.industry) preview.append(node("p", "brief-empty", storyCount(brief.total)));
+    if (!brief.picks.length && !brief.theme && !brief.production && !brief.industry) preview.append(node("p", "brief-empty", storyCount(brief.total)));
   }
   wide?.addEventListener("change", refresh);
   refresh();

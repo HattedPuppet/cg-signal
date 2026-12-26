@@ -20,7 +20,7 @@ import {
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
-import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v36";
+import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v37";
 import { installDailyBrief } from "./daily-brief.mjs";
 
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";

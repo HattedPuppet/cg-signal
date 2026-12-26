@@ -55,6 +55,46 @@ test("an industry pattern has multiple distinct angles and links only the eligib
   assert.equal(dailyBrief(rows.map(row => ({ ...row, title: rows[0].title })), { now }).industry, null);
 });
 
+test("two different production angles can surface a reading path without AI or usable excerpts", () => {
+  const cloud = story("cloud", { title: "Cloud Box | ボリューム雲を作る", summary: "" });
+  const trees = story("trees", { title: "樹木生成ツール「Grove」公開", source_id: "extra", summary: "" });
+  const row = story("more", { title: "More volumetric clouds in real time", summary: "" });
+  const read = (rows, options = {}) => dailyBrief(rows, { now, ...options });
+  const result = read([cloud, trees, row]);
+  assert.equal(result.theme, null);
+  assert.equal(result.picks.length, 0);
+  assert.equal(result.production.label, "Environment art");
+  assert.equal(result.production.examples, "clouds (Cloud Box), vegetation (Grove)");
+  assert.deepEqual(result.production.articles, [cloud, trees, row]);
+  assert.equal(read([cloud, trees, row], { muted: new Set(["extra"]) }).production, null);
+  for (const edits of [{ published_at: "2024-12-20T10:00:00Z" }, { lane: "Industry" },
+    { url: cloud.url }, { ai_grouped_into: cloud.id }, { catalog_saved_only: true },
+    { title: "樹木生成は未対応" }, { title: "セール開催、樹木を作るツールが50%オフ" }]) {
+    assert.equal(read([cloud, row, { ...trees, ...edits }]).production, null);
+  }
+});
+
+test("adoption conditions and game previews separate industries, skip denials, and keep at most two groups", () => {
+  const rows = [
+    story("a", { title: "Engine Lite | 無料オープンソースのゲームエンジン" }),
+    story("b", { title: "ペイントツール「Paint Kit」が商用利用可能に" }),
+    story("c", { title: "商用利用を禁止したツールが話題" }),
+    ...["体験版を配信", "春にベータテストを実施", "Early access next month", "体験版の公開は撤回",
+      "早期アクセスを中止", "体験版を発表したという噂を否定"].map((title, i) => story("i" + i, { title, lane: "Industry" })),
+  ];
+  const result = dailyBrief(rows, { now });
+  assert.equal(result.production.examples, "open source (Engine Lite), commercial use (Paint Kit)");
+  assert.deepEqual(result.production.articles, rows.slice(0, 2));
+  assert.equal(result.industry.examples, "demos, playtests, early access");
+  assert.deepEqual(result.industry.articles, rows.slice(3, 6));
+  const supplied = { en: "Compare a game engine and a paint tool for the next production.",
+    sources: [{ id: "a", quote: "More text for a." }, { id: "b", quote: "More text for b." }] };
+  const ai = dailyBrief(rows, { now, leads: [supplied] });
+  assert.equal(ai.theme?.ai, true);
+  assert.equal(ai.production, null);
+  assert.deepEqual(ai.industry, result.industry);
+});
+
 test("an offline comparison names two different jobs, without treating a publisher or a tag as a tool", () => {
   const a = story("a", { title: "Ocean Kit 1.2 | Water rendering in Blender" });
   const b = story("b", { title: "Shape Kit | NURBS for Blender", source_id: "second" });

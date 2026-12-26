@@ -1,4 +1,4 @@
-import { language, t } from "./language.mjs?v=20261227-v36";
+import { language, t } from "./language.mjs?v=20261227-v37";
 
 /** Own the feed's rendered cards, incremental range, and viewport anchor. */
 export class FeedList {
