@@ -12,6 +12,39 @@ import urllib.parse
 PUBLICATION_CLOCK_SKEW = timedelta(minutes=10)
 
 
+def mark_automaton_interviews(
+    article: dict[str, Any], section: dict[str, Any], *, feed_urls: set[str] | None = None,
+) -> None:
+    """Add the section filter without counting a second publisher or link."""
+    if any(source["id"] == section["id"] for source in article["sources"]):
+        return
+
+    def is_interview(item: dict[str, Any]) -> bool:
+        # The public history omits the source ID on related links. Older
+        # interviews can be identified by the publisher's own permalink.
+        if item.get("source_id") != "automaton" and not (
+            "source_id" not in item and item.get("source") == "AUTOMATON"
+        ):
+            return False
+        url = item["url"]
+        return (feed_urls is not None and url in feed_urls) or url.startswith(
+            "https://automaton-media.com/articles/interviewsjp/"
+        )
+
+    found = is_interview(article)
+    for link in article["related"]:
+        if is_interview(link):
+            link["source"] = section["name"]
+            if "source_id" in link:
+                link.update(source_id=section["id"], accent=section["accent"])
+            found = True
+    if found:
+        article["sources"].append({
+            "id": section["id"], "name": section["name"], "accent": section["accent"],
+            "publisher_id": "automaton",
+        })
+
+
 def article_is_publishable(article: Any, *, now: datetime | None = None) -> bool:
     if not isinstance(article, dict):
         return False

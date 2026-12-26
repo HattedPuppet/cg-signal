@@ -137,16 +137,22 @@ export function articleTopics(article = {}) {
 // let its display-only links alter positive or negative search matches.
 export function displayedCoverage(article, disabledSources) {
   if (!disabledSources.size || !article.related?.length) return article;
+  // A section link is available through either its own filter or its
+  // publisher. Enabling the section alone does not enable unrelated links.
+  const sources = article.sources || [];
+  const publishers = new Map(sources.map(source => [source.id, source.publisher_id || source.id]));
+  const enabled = id => !disabledSources.has(id) || !disabledSources.has(publishers.get(id) || id);
   // Older deterministic clusters can lack a source_id. Only show a link
   // when its publisher is unambiguously enabled.
   const related = article.related.filter(item => {
-    if (item.source_id) return !disabledSources.has(item.source_id);
-    const publishers = (article.sources || []).filter(source => source.name === item.source);
-    return publishers.length === 1 && !disabledSources.has(publishers[0].id);
+    if (item.source_id) return enabled(item.source_id);
+    const matches = sources.filter(source => source.name === item.source);
+    return matches.length === 1 && enabled(matches[0].id);
   });
   if (related.length === article.related.length) return article;
-  const enabled = [...articleSourceIds(article)].filter(id => !disabledSources.has(id));
-  return { ...article, related, source_count: enabled.length };
+  const visible = [...articleSourceIds(article)].filter(id => !disabledSources.has(id));
+  const count = new Set(visible.map(id => publishers.get(id) || id)).size;
+  return { ...article, related, source_count: count };
 }
 
 export function articleSourceIds(article = {}) {
@@ -357,6 +363,7 @@ function validNestedSource(source) {
   if (!source || typeof source !== "object" || Array.isArray(source)) return false;
   return nonEmptyString(source.id, 200)
     && nonEmptyString(source.name, 300)
+    && optionalString(source.publisher_id, 200)
     && optionalString(source.accent, 100)
     && optionalString(source.site, 4096)
     && publicHttpUrl(source.site)

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .article_policy import PUBLICATION_CLOCK_SKEW, article_is_publishable
+from .article_policy import PUBLICATION_CLOCK_SKEW, article_is_publishable, mark_automaton_interviews
 from .classification import (
     apply_article_classification,
     classify_lane,
@@ -57,6 +57,42 @@ from .thumbnails import (
 TRACKING_PARAMETERS = {
     "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "referrer", "source",
 }
+
+
+def _article_id(source_id: str, url: str) -> str:
+    # A section republishes its parent's permalinks. Keep the same pin even
+    # after the story rolls off the publisher's shorter, general RSS feed.
+    publisher = "automaton" if source_id == "automaton-interviews" else source_id
+    return hashlib.sha1(f"{publisher}|{url}".encode("utf-8")).hexdigest()[:18]
+
+
+def _cluster_source_articles(articles: list[dict[str, Any]], sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Treat an AUTOMATON interview as one publication with two source filters."""
+    configs = {s["id"]: s for s in sources}
+    publisher, interviews = configs.get("automaton"), configs.get("automaton-interviews")
+    if not publisher or not interviews:
+        return cluster_articles(articles)
+
+    main_urls = {row["url"] for row in articles if row["source_id"] == publisher["id"]}
+    interview_urls = set()
+    stories = []
+    for row in articles:
+        if row["source_id"] == interviews["id"]:
+            url = row["url"]
+            if url in interview_urls:
+                continue
+            interview_urls.add(url)
+            if url in main_urls:
+                continue
+            row = {**row, "id": _article_id(publisher["id"], url),
+                   "source_id": publisher["id"], "source": publisher["name"],
+                   "source_site": publisher["site"], "accent": publisher["accent"]}
+        stories.append(row)
+
+    clusters = cluster_articles(stories)
+    for row in clusters:
+        mark_automaton_interviews(row, interviews, feed_urls=interview_urls)
+    return clusters
 
 
 def render_safe_article(value: Any) -> dict[str, Any]:
@@ -647,9 +683,7 @@ class FeedService:
                 raw_summary = preferred_child_text(item, ("encoded", "content", "description", "summary"))
                 summary = strip_markup(raw_summary)
                 thumbnail_candidate = first_image(item, raw_summary)
-                article_id = hashlib.sha1(
-                    f"{source['id']}|{url}".encode("utf-8")
-                ).hexdigest()[:18]
+                article_id = _article_id(source["id"], url)
                 articles.append(
                     {
                         "id": article_id,
@@ -1000,7 +1034,7 @@ class FeedService:
                 pass
             return fallback
         missing_thumbnail_articles = self.apply_cached_images(all_articles)
-        clusters = cluster_articles(all_articles)
+        clusters = _cluster_source_articles(all_articles, configured_sources)
         payload: dict[str, Any] = {
             "feed_schema_version": FEED_SCHEMA_VERSION,
             "classification_revision": CLASSIFICATION_REVISION,

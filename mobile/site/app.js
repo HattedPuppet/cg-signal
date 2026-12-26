@@ -6,13 +6,14 @@ import {
   articleCategories,
   articleIsPublishable,
   articleIsRenderSafe,
+  articleSourceIds,
   displayedCoverage,
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261226-v32";
-import { selectMobileView } from "./mobile-view.mjs?v=20261226-v32";
-import { FeedList } from "./feed-list.mjs?v=20261226-v32";
+} from "./domain.mjs?v=20261227-v33";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v33";
+import { FeedList } from "./feed-list.mjs?v=20261227-v33";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -20,6 +21,9 @@ const privateSnapshotMode = privateCatalogMeta?.content === "snapshot";
 const privateD1Mode = privateCatalogMode && !privateSnapshotMode;
 const DEFAULT_WINDOW = privateD1Mode ? "all" : "month";
 const TECH = "Tech & Development";
+const INTERVIEWS = Object.freeze({
+  id: "automaton-interviews", name: "AUTOMATON Interviews", publisher_id: "automaton",
+});
 const SECTION_TITLES = new Map([
   ["tutorials", "Tutorials & breakdowns"],
   ["updates", "Tools & updates"],
@@ -203,9 +207,17 @@ function disabledSourceSet() {
 
 // Keep only the link and its filter labels. Ignore untrusted extra fields in
 // browser storage and never copy publisher excerpts, related links or images.
-function pinLink({ id, title, url, published_at, source, source_id, lane, software_group, software_tags, topic_tags, story_type }) {
-  return { id, title, url, published_at, source, source_id, lane, software_group, software_tags, topic_tags,
+function pinLink({ id, title, url, published_at, source, source_id, lane, software_group, software_tags, topic_tags, story_type, sources, related }) {
+  const link = { id, title, url, published_at, source, source_id, lane, software_group, software_tags, topic_tags,
     story_type: typeof story_type === "string" ? story_type : undefined, summary: "" };
+  // Older saved links have only the permalink. Never copy an arbitrary
+  // nested source or attribute a related interview to another lead.
+  if (source_id === INTERVIEWS.publisher_id && (
+    url.startsWith("https://automaton-media.com/articles/interviewsjp/")
+    || (sources?.some(s => s.id === INTERVIEWS.id && s.publisher_id === source_id)
+      && !related?.some(r => r.source === INTERVIEWS.name || r.source_id === INTERVIEWS.id))
+  )) link.sources = [INTERVIEWS];
+  return link;
 }
 
 function readPinLinks() {
@@ -235,7 +247,8 @@ function persistPinned({ changed = false } = {}) {
     links.set(id, link);
     if (!live.has(id)) state.archivedPins.push(link);
   }
-  const needsSave = changed || state.pinStorageError || [...links.keys()].some(id => !state.pinLinks.has(id));
+  const needsSave = changed || state.pinStorageError || [...links].some(([id, link]) =>
+    !state.pinLinks.has(id) || Boolean(link.sources) !== Boolean(state.pinLinks.get(id).sources));
   state.pinLinks = links;
   if (elements.exportLinks) elements.exportLinks.disabled = links.size === 0;
   if (!needsSave) return;
@@ -377,6 +390,9 @@ function displaySources() {
     for (const row of rows) {
       if (state.pinned.has(row.id) && !byId.has(row.source_id)) {
         byId.set(row.source_id, { id: row.source_id, name: row.source, accent: row.accent, localOnly: !privateCatalogMode });
+      }
+      if (!privateCatalogMode && row.sources?.some(source => source.id === INTERVIEWS.id) && !byId.has(INTERVIEWS.id)) {
+        byId.set(INTERVIEWS.id, { ...INTERVIEWS, localOnly: true });
       }
     }
   } else if (privateD1Mode) {
@@ -543,7 +559,8 @@ function render(options = {}) {
   renderTechSections(view);
   document.querySelector(".time-window-section").hidden = state.view === "pinned";
   if (state.view !== "pinned") {
-    view.pinnedCount += state.archivedPins.filter(row => !state.disabledSources.has(row.source_id)).length;
+    view.pinnedCount += state.archivedPins.filter(row =>
+      [...articleSourceIds(row)].some(id => !state.disabledSources.has(id))).length;
   }
   elements.pinnedTotal.textContent = view.pinnedCount;
   elements.feedKicker.textContent = state.view === "pinned" ? "Pinned signal" : "Latest signal";
@@ -1279,7 +1296,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261226-v32").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v33").catch(() => {}));
 }
 
 loadFeed();

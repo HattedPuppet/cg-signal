@@ -60,6 +60,10 @@ def release_signature(row: dict):
 
 
 def singleton(row: dict) -> bool:
+    # Group projections replace the lead's filters. Leave a publisher's
+    # section independently selectable instead of spending a request on it.
+    if any(source.get("publisher_id") for source in row.get("sources", [])):
+        return False
     return (bool(row.get("id") and row.get("source_id") and row.get("url")) and not row.get("related")
             and row.get("cluster_size", 1) == 1 and not row.get("ai_grouped_into"))
 

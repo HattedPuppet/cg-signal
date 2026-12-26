@@ -502,6 +502,32 @@ class MobileExportTests(unittest.TestCase):
                 refreshed,
             )
 
+    def test_interview_section_recovers_older_public_permalinks_without_double_counting(self):
+        current = self.fixture()
+        main = {"id": "automaton", "name": "AUTOMATON"}
+        section = {"id": "automaton-interviews", "name": "AUTOMATON Interviews"}
+        current["sources"].extend([main, section])
+        previous = self.fixture()
+        older = {**previous["articles"][0], "id": "older", "source_id": main["id"],
+                 "source": main["name"], "sources": [main], "related": [],
+                 "url": "https://automaton-media.com/articles/interviewsjp/example"}
+        previous["articles"] = [
+            older,
+            {**older, "id": "ordinary", "url": "https://automaton-media.com/articles/reportjp/example"},
+            {**older, "id": "elsewhere", "url": "https://example.org/articles/interviewsjp/example"},
+        ]
+        for _ in range(2):
+            previous = build_mobile.merge_feed_history(
+                current, previous, now=datetime(2026, 7, 16, 10, tzinfo=timezone.utc),
+            )
+            rows = {row["id"]: row for row in previous["articles"]}
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(rows["older"]["source_count"], 1)
+            self.assertEqual([s["id"] for s in rows["older"]["sources"]], [main["id"], section["id"]])
+            counts = {s["id"]: s["count"] for s in previous["sources"]}
+            self.assertEqual(counts[main["id"]], 3)
+            self.assertEqual(counts[section["id"]], 1)
+
     def test_history_merge_keeps_current_sources_before_historical_sources(self):
         current = self.fixture()
         current["sources"] = [

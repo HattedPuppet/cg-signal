@@ -589,7 +589,15 @@ class SQLiteRepository:
                 migrate_storage_schema(connection)
                 connection.execute("PRAGMA journal_mode=WAL")
                 now = _now()
+                # A user may already have added a publisher's new URL while
+                # the built-in feed was broken. Preserve their source and
+                # preferences instead of violating the unique feed constraint.
+                custom_feeds = {
+                    row["feed"] for row in connection.execute("SELECT feed FROM sources WHERE is_builtin = 0")
+                }
                 for order, source in enumerate(FEEDS):
+                    if source["feed"] in custom_feeds:
+                        continue
                     connection.execute(
                         """
                         INSERT INTO sources (
