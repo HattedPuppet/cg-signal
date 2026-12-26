@@ -1,5 +1,5 @@
-const CACHE_NAME = "cg-signal-mobile-v33";
-const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v33", "./app.js?v=20261227-v33", "./domain.mjs?v=20261227-v33", "./feed-list.mjs?v=20261227-v33", "./mobile-view.mjs?v=20261227-v33", "./sw.js?v=20261227-v33", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "cg-signal-mobile-v34";
+const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v34", "./app.js?v=20261227-v34", "./domain.mjs?v=20261227-v34", "./feed-list.mjs?v=20261227-v34", "./language.mjs?v=20261227-v34", "./pins.mjs?v=20261227-v34", "./mobile-view.mjs?v=20261227-v34", "./sw.js?v=20261227-v34", "./daily-brief.mjs?v=20261227-v34", "./daily-brief.css?v=20261227-v34", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
@@ -9,7 +9,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => /^cg-signal-mobile-v\d+$/.test(key) && key !== CACHE_NAME).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -33,7 +33,16 @@ self.addEventListener("fetch", (event) => {
         return response;
       })
       .catch(async () => {
-        const cached = await caches.match(event.request);
+        // An older worker can finish a request after activation. Read only
+        // this release, even when other apps share the site's Cache Storage.
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(event.request);
+        if (!cached && event.request.mode === "navigate") {
+          const scope = new URL("./", self.location.href).pathname;
+          if (url.pathname === scope || url.pathname === scope + "index.html") {
+            return (await cache.match("./")) || Response.error();
+          }
+        }
         if (!cached) return Response.error();
         if (!url.pathname.endsWith("/feed.json")) return cached;
         // A cached 200 is not evidence that the online publisher was reached.

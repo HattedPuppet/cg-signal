@@ -11,9 +11,12 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v33";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v33";
-import { FeedList } from "./feed-list.mjs?v=20261227-v33";
+} from "./domain.mjs?v=20261227-v34";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v34";
+import { installLanguage, t, storyCount, relativeTime } from "./language.mjs?v=20261227-v34";
+import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v34";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v34";
+import { FeedList } from "./feed-list.mjs?v=20261227-v34";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -21,9 +24,6 @@ const privateSnapshotMode = privateCatalogMeta?.content === "snapshot";
 const privateD1Mode = privateCatalogMode && !privateSnapshotMode;
 const DEFAULT_WINDOW = privateD1Mode ? "all" : "month";
 const TECH = "Tech & Development";
-const INTERVIEWS = Object.freeze({
-  id: "automaton-interviews", name: "AUTOMATON Interviews", publisher_id: "automaton",
-});
 const SECTION_TITLES = new Map([
   ["tutorials", "Tutorials & breakdowns"],
   ["updates", "Tools & updates"],
@@ -55,6 +55,14 @@ const TIME_WINDOW_LABELS = {
   all: "All available",
 };
 
+function preference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* Keep the selection for this session. */ }
+}
+
 const readingSession = readReadingSession();
 const readingPositions = readingSession.positions;
 let initialPosition = readingPositions[readingSession.view] || null;
@@ -62,10 +70,12 @@ let initialPosition = readingPositions[readingSession.view] || null;
 const state = {
   payload: null,
   articles: [],
-  pinned: privateCatalogMode ? new Set() : readIdSet(storageKeys.pinned),
-  pinLinks: privateCatalogMode ? new Map() : readPinLinks(),
+  pinned: new Set(),
+  pinLinks: new Map(),
   archivedPins: [],
+  pinReadError: false,
   pinStorageError: false,
+  pinLimitReached: false,
   disabledSources: privateCatalogMode ? new Set() : disabledSourceSet(),
   lane: readingSession.lane,
   techSection: readingSession.techSection,
@@ -74,10 +84,10 @@ const state = {
   search: readingSession.search,
   view: readingSession.view,
   pendingPayload: null,
-  timeWindow: Object.prototype.hasOwnProperty.call(TIME_WINDOW_LABELS, localStorage.getItem(storageKeys.timeWindow))
-    ? localStorage.getItem(storageKeys.timeWindow)
+  timeWindow: Object.prototype.hasOwnProperty.call(TIME_WINDOW_LABELS, preference(storageKeys.timeWindow))
+    ? preference(storageKeys.timeWindow)
     : DEFAULT_WINDOW,
-  density: localStorage.getItem(storageKeys.density) === "comfortable" ? "comfortable" : "compact",
+  density: preference(storageKeys.density) === "comfortable" ? "comfortable" : "compact",
   installPrompt: null,
   lastFetchAt: 0,
   feedCached: false,
@@ -120,9 +130,22 @@ const elements = {
   refresh: document.querySelector("#refresh-feed"),
   pinnedTotal: document.querySelector("#pinned-total"),
   exportLinks: document.querySelector("#export-links"),
+  pinTools: document.querySelector("#pin-tools"),
+  pinCoverage: document.querySelector("#pin-coverage"),
+  missingPins: document.querySelector("#missing-pins"),
+  missingPin: document.querySelector("#missing-pin"),
+  unpinMissing: document.querySelector("#unpin-missing"),
+  pinResult: document.querySelector("#pin-result"),
+  backupPins: document.querySelector("#backup-pins"),
+  restorePins: document.querySelector("#restore-pins"),
+  pinFile: document.querySelector("#pin-file"),
   moreStories: document.querySelector("#more-stories"),
   newStories: document.querySelector("#new-stories"),
 };
+
+const brief = installDailyBrief(() => ({
+  payload: state.pendingPayload || state.payload, muted: state.disabledSources,
+}), { preview: document.querySelector("#brief-preview") });
 
 let sourceManagerReturnFocus = null;
 let filterPointerStartY = null;
@@ -187,15 +210,6 @@ function saveReadingSession() {
   } catch { /* Reading continuity is optional when browser storage is unavailable. */ }
 }
 
-function readIdSet(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "[]");
-    return new Set(Array.isArray(value) ? value : []);
-  } catch {
-    return new Set();
-  }
-}
-
 function disabledSourceSet() {
   try {
     const value = JSON.parse(localStorage.getItem(storageKeys.disabledSources) || "[]");
@@ -205,55 +219,50 @@ function disabledSourceSet() {
   }
 }
 
-// Keep only the link and its filter labels. Ignore untrusted extra fields in
-// browser storage and never copy publisher excerpts, related links or images.
-function pinLink({ id, title, url, published_at, source, source_id, lane, software_group, software_tags, topic_tags, story_type, sources, related }) {
-  const link = { id, title, url, published_at, source, source_id, lane, software_group, software_tags, topic_tags,
-    story_type: typeof story_type === "string" ? story_type : undefined, summary: "" };
-  // Older saved links have only the permalink. Never copy an arbitrary
-  // nested source or attribute a related interview to another lead.
-  if (source_id === INTERVIEWS.publisher_id && (
-    url.startsWith("https://automaton-media.com/articles/interviewsjp/")
-    || (sources?.some(s => s.id === INTERVIEWS.id && s.publisher_id === source_id)
-      && !related?.some(r => r.source === INTERVIEWS.name || r.source_id === INTERVIEWS.id))
-  )) link.sources = [INTERVIEWS];
-  return link;
-}
-
-function readPinLinks() {
-  const links = new Map();
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKeys.pinLinks));
-    if (Array.isArray(saved)) {
-      for (const row of saved.slice(-1500)) {
+// Never interpret an unreadable list as an empty one. Preserve the last
+// readable copy, including any unsaved links, so it can still be exported.
+function syncStoredPins({ backfill = false } = {}) {
+  if (privateCatalogMode) return false;
+  if (!state.pinStorageError) {
+    try {
+      const ids = JSON.parse(localStorage.getItem(storageKeys.pinned) ?? "[]");
+      if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) throw new Error("Invalid pin list");
+      state.pinned = new Set(ids);
+      const saved = JSON.parse(localStorage.getItem(storageKeys.pinLinks) ?? "[]");
+      if (!Array.isArray(saved)) throw new Error("Invalid pin links");
+      const links = new Map();
+      for (const row of saved) {
         if (articleIsRenderSafe(row) && articleIsPublishable(row)) links.set(row.id, pinLink(row));
       }
+      state.pinLinks = links;
+      state.pinReadError = false;
+    } catch {
+      state.pinReadError = true;
     }
-  } catch { /* The original list of pinned IDs is independent of this cache. */ }
-  return links;
+  }
+  refreshPinLinks({ backfill });
+  return !state.pinReadError && !state.pinStorageError;
 }
 
-function persistPinned({ changed = false } = {}) {
-  const bounded = [...state.pinned].filter((id) => typeof id === "string").slice(-1500);
-  state.pinned = new Set(bounded);
-  if (privateCatalogMode) return;
+function refreshPinLinks({ changed = false, backfill = false } = {}) {
+  const ids = [...state.pinned];
   const live = new Map(state.articles.filter(row => state.pinned.has(row.id)).map(row => [row.id, row]));
   const links = new Map();
   state.archivedPins = [];
-  for (const id of bounded) {
+  for (const id of ids) {
     // Backfill ID-only pins while the article is still in a cached or live feed.
     const link = live.has(id) ? pinLink(live.get(id)) : state.pinLinks.get(id);
     if (!link) continue;
     links.set(id, link);
     if (!live.has(id)) state.archivedPins.push(link);
   }
-  const needsSave = changed || state.pinStorageError || [...links].some(([id, link]) =>
-    !state.pinLinks.has(id) || Boolean(link.sources) !== Boolean(state.pinLinks.get(id).sources));
+  const needsSave = changed || (backfill && [...links].some(([id, link]) =>
+    !state.pinLinks.has(id) || (link.sources && !state.pinLinks.get(id).sources)));
   state.pinLinks = links;
   if (elements.exportLinks) elements.exportLinks.disabled = links.size === 0;
-  if (!needsSave) return;
+  if (!needsSave || state.pinReadError || state.pinStorageError) return;
   try {
-    if (changed || state.pinStorageError) localStorage.setItem(storageKeys.pinned, JSON.stringify(bounded));
+    if (changed) localStorage.setItem(storageKeys.pinned, JSON.stringify(ids));
     localStorage.setItem(storageKeys.pinLinks, JSON.stringify([...links.values()]));
     state.pinStorageError = false;
   } catch (error) {
@@ -274,6 +283,7 @@ function downloadPins(blob, filename) {
 }
 
 document.querySelector("#export-pins")?.addEventListener("click", () => {
+  syncStoredPins();
   const article_ids = [...state.pinned]
     .filter(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(id))
     .slice(-1500).sort();
@@ -282,10 +292,121 @@ document.querySelector("#export-pins")?.addEventListener("click", () => {
 });
 
 elements.exportLinks?.addEventListener("click", () => {
+  syncStoredPins();
   const lines = chronologicalArticles(state.pinLinks.values()).map(row =>
     `${row.title.replace(/\s+/g, " ")} — ${row.source.replace(/\s+/g, " ")}\n${safeUrl(row.url)}\n`);
   downloadPins(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }), "cg-signal-pinned-links.txt");
 });
+
+const PIN_READ_WARNING = "Could not read stored pins. Changes are paused to protect them. Check browser permissions and reload.";
+const PIN_WRITE_WARNING = "This browser could not save your pins. Back up pins before reloading, then check available storage.";
+
+function renderMissingPins() {
+  const { missingPins, missingPin, unpinMissing } = elements;
+  missingPins.hidden = state.pinned.size === state.pinLinks.size;
+  if (missingPins.hidden) missingPins.open = false;
+  if (!missingPins.open) return;
+  const selected = missingPin.value;
+  const options = [new Option(t("Choose an ID"), "")];
+  for (const id of state.pinned) {
+    if (!state.pinLinks.has(id)) options.push(new Option(id, id, false, id === selected));
+  }
+  missingPin.replaceChildren(...options);
+  unpinMissing.disabled = !missingPin.value;
+}
+
+if (!privateCatalogMode) {
+  elements.missingPins.addEventListener("toggle", renderMissingPins);
+  elements.missingPin.addEventListener("change", () => {
+    elements.unpinMissing.disabled = !elements.missingPin.value;
+  });
+  elements.unpinMissing.addEventListener("click", () => {
+    const id = elements.missingPin.value;
+    if (!id || !confirm(t(`Remove the pin for article ID ${id}?`, `記事ID「${id}」のピンを外しますか？`))) return;
+    // A feed refresh or a second tab may have recovered the link since
+    // the selection. Only remove a still-unresolved ID, never a linked pin.
+    if (!syncStoredPins()) {
+      elements.pinResult.textContent = t(state.pinReadError ? PIN_READ_WARNING : PIN_WRITE_WARNING);
+      return;
+    }
+    if (!state.pinned.has(id) || state.pinLinks.has(id) || state.pendingPayload?.articles.some(row => row.id === id)) {
+      elements.pinResult.textContent = t("This pin changed. Nothing was removed.", "ピンの状態が変わったため、解除しませんでした。");
+      render();
+      return;
+    }
+    const next = new Set(state.pinned);
+    next.delete(id);
+    try {
+      localStorage.setItem(storageKeys.pinned, JSON.stringify([...next]));
+    } catch {
+      elements.pinResult.textContent = t("Could not save this change. Your pins are unchanged.", "保存できなかったため、ピンを変更しませんでした。");
+      return;
+    }
+    state.pinned = next;
+    state.pinLimitReached = false;
+    showBookmarkToast("");
+    elements.pinResult.textContent = t("Removed one ID-only pin.", "IDのみのピンを1件解除しました。");
+    render();
+    renderFeedNotice({ offline: state.feedCached });
+  });
+  window.addEventListener("storage", event => {
+    if (event.storageArea !== localStorage || (event.key !== null && event.key !== storageKeys.pinned && event.key !== storageKeys.pinLinks)) return;
+    syncStoredPins();
+    if (state.pinned.size < PIN_LIMIT) state.pinLimitReached = false;
+    renderFeedNotice({ offline: state.feedCached });
+    render();
+  });
+
+  elements.backupPins.addEventListener("click", () => {
+    syncStoredPins();
+    const file = pinBackup(state.pinned, state.pinLinks);
+    downloadPins(new Blob([JSON.stringify(file)], { type: "application/json" }), "cg-signal-pin-backup.json");
+  });
+
+  elements.restorePins.addEventListener("click", () => elements.pinFile.click());
+  elements.pinFile.addEventListener("change", async () => {
+    const [file] = elements.pinFile.files;
+    if (!file) return;
+    elements.pinFile.value = "";
+    elements.restorePins.disabled = true;
+    try {
+      if (file.size > PIN_FILE_LIMIT) throw new Error("This file is too large to be a pin backup.");
+      const data = JSON.parse(await file.text());
+      if (!syncStoredPins()) throw new Error(state.pinReadError ? PIN_READ_WARNING : PIN_WRITE_WARNING);
+      const plan = mergePins(data, state.pinned, state.pinLinks, state.articles);
+      // Only make new IDs visible after all of their links are safely written.
+      // If the ID write fails, the old list must still have all its links.
+      try {
+        const previous = localStorage.getItem(storageKeys.pinLinks);
+        localStorage.setItem(storageKeys.pinLinks, JSON.stringify([...plan.links.values()]));
+        try {
+          localStorage.setItem(storageKeys.pinned, JSON.stringify([...plan.pinned]));
+        } catch (error) {
+          if (previous === null) localStorage.removeItem(storageKeys.pinLinks);
+          else localStorage.setItem(storageKeys.pinLinks, previous);
+          throw error;
+        }
+      } catch {
+        elements.pinResult.textContent = t("Could not store the backup. Check free space or browser permissions and try again.");
+        return;
+      }
+      state.pinned = plan.pinned;
+      state.pinLinks = plan.links;
+      state.pinStorageError = false;
+      state.pinLimitReached = false;
+      refreshPinLinks();
+      elements.pinResult.textContent = t(`Added ${plan.added} ${plan.added === 1 ? "pin" : "pins"}. Existing pins kept.`,
+        `ピンを${plan.added}件追加しました。既存のピンはそのままです。`);
+      render();
+      renderFeedNotice({ offline: state.feedCached });
+    } catch (error) {
+      elements.pinResult.textContent = t(error instanceof SyntaxError
+          ? "Choose a valid CG Signal pin backup. Your pins are unchanged." : error.message);
+    } finally {
+      elements.restorePins.disabled = false;
+    }
+  });
+}
 
 function persistDisabledSources() {
   const disabled = [...state.disabledSources]
@@ -319,24 +440,6 @@ function safeUrl(value) {
   }
 }
 
-const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-function relativeTime(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Date unavailable";
-  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const ranges = [
-    [31536000, "year"],
-    [2592000, "month"],
-    [604800, "week"],
-    [86400, "day"],
-    [3600, "hour"],
-    [60, "minute"],
-  ];
-  for (const [size, unit] of ranges) {
-    if (Math.abs(seconds) >= size) return relativeFormatter.format(Math.round(seconds / size), unit);
-  }
-  return "just now";
-}
 
 function safeImageUrl(value) {
   if (typeof value !== "string" || value === "" || !thumbnailReferenceIsValid(value)) return "#";
@@ -370,7 +473,7 @@ function renderCategories(counts, allCount) {
   const categories = SOFTWARE_GROUP_ORDER.filter((category) => counts.has(category) || category === state.category);
   const markup = ["All", ...categories].map((category) => {
     const active = category === state.category;
-    const label = category === "All" ? "All categories" : category;
+    const label = t(category === "All" ? "All categories" : category);
     const count = category === "All" ? allCount : (counts.get(category) || 0);
     const color = category === "All" ? "#d7ff57" : (SOFTWARE_GROUP_COLORS[category] || "#7fa9ff");
     return `<button class="category-button" type="button" data-category="${escapeHtml(category)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(color)}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`;
@@ -404,14 +507,14 @@ function displaySources() {
 
 function renderSourceButtons(counts, allCount) {
   const sources = [
-    { id: "All", name: "All sources", accent: "#d7ff57", count: allCount },
+    { id: "All", name: t("All sources"), accent: "#d7ff57", count: allCount },
     ...displaySources()
       .filter((source) => !state.disabledSources.has(source.id))
       .map((source) => ({ ...source, count: counts.get(source.id) || 0 })),
   ];
   elements.sourceButtonList.innerHTML = sources.map((source) => {
     const active = source.id === state.source;
-    const countLabel = `${source.count} ${source.count === 1 ? "story" : "stories"}`;
+    const countLabel = storyCount(source.count);
     return `<button class="source-button${source.id === "All" ? " is-all" : ""}${active ? " is-active" : ""}" type="button" data-source-option="${escapeHtml(source.id)}" aria-pressed="${active}" aria-label="${escapeHtml(`${source.name}, ${countLabel}`)}" style="--source-accent:${escapeHtml(source.accent || "#7fa9ff")}"><span>${escapeHtml(source.name)}</span><strong>${source.count}</strong></button>`;
   }).join("");
 }
@@ -423,11 +526,13 @@ function renderSourceManager() {
   elements.sourceManagerList.innerHTML = sources.map((source) => {
     const enabled = !state.disabledSources.has(source.id);
     const count = Number(source.count || 0);
-    const checked = source.last_success_at ? `Last successful check ${relativeTime(source.last_success_at)}` : "Last successful check unknown";
+    const checked = source.last_success_at
+      ? t(`Last successful check ${relativeTime(source.last_success_at)}`, `最終取得 ${relativeTime(source.last_success_at)}`)
+      : t("Last successful check unknown", "最終取得日時不明");
     const unavailable = source.ok === false || source.used_stale_cache;
-    const countLabel = source.localOnly ? "Saved links only"
-      : `${count} ${count === 1 ? "story" : "stories"} · ${checked}${unavailable ? " · source unavailable" : ""}`;
-    const action = enabled ? "Disable" : "Enable";
+    const countLabel = source.localOnly ? t("Saved links only")
+      : `${storyCount(count)} · ${checked}${unavailable ? t(" · source unavailable", "・取得不可") : ""}`;
+    const action = t(enabled ? "Disable" : "Enable");
     return `<button class="source-manager-item${enabled ? " is-enabled" : ""}" type="button" data-toggle-source="${escapeHtml(source.id)}" aria-pressed="${enabled}" aria-label="${escapeHtml(`${action} ${source.name}, ${countLabel}`)}" style="--source-accent:${escapeHtml(source.accent || "#7fa9ff")}"><span class="source-manager-label"><i aria-hidden="true"></i><span><strong>${escapeHtml(source.name)}</strong><small>${escapeHtml(countLabel)}</small></span></span><span class="source-switch" aria-hidden="true"><i></i></span></button>`;
   }).join("");
 }
@@ -445,28 +550,28 @@ function storyMarkup(article) {
   const reasons = [...new Set([...(article.software_tags || []), ...(article.topic_tags || [])])]
     .filter((reason) => reason !== category)
     .slice(0, 2);
-  const coverage = state.pinLinks.get(article.id) === article ? "Saved link"
-    : article.source_count > 1 ? `${article.source_count} sources` : "Single source";
+  const coverage = state.pinLinks.get(article.id) === article ? t("Saved link")
+    : article.source_count > 1 ? t(`${article.source_count} sources`, `配信元 ${article.source_count}件`) : t("Single source");
   const relatedLinks = (article.related || []).filter(item => safeUrl(item.url) !== "#");
-  const related = relatedLinks.length ? `<details class="story-related"><summary>Related coverage (${relatedLinks.length})</summary><ul>${relatedLinks.map(item =>
+  const related = relatedLinks.length ? `<details class="story-related"><summary>${t("Related coverage")} (${relatedLinks.length})</summary><ul>${relatedLinks.map(item =>
     `<li><a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a> <span>· ${escapeHtml(item.source)}</span></li>`).join("")}</ul></details>` : "";
   return `
     <article class="story-card" style="--story-accent:${escapeHtml(article.accent || SOFTWARE_GROUP_COLORS[category] || "#7fa9ff")}">
       <div class="story-image${image ? "" : " no-image"}">
         ${image}
-        <span>${escapeHtml(category)}</span>
+        <span>${escapeHtml(t(category))}</span>
       </div>
       <div class="story-body">
         <div class="story-meta">
           <span class="source-name">${escapeHtml(article.source)}</span>
-          <span class="lane-label${article.lane === "Business" ? " is-business" : article.lane === "Industry" ? " is-industry" : ""}">${article.lane === "Business" ? "Business" : article.lane === "Industry" ? "Industry" : "Tech"}</span>
+          <span class="lane-label${article.lane === "Business" ? " is-business" : article.lane === "Industry" ? " is-industry" : ""}">${t(article.lane === TECH ? "Tech" : article.lane)}</span>
           <time datetime="${escapeHtml(article.published_at)}">${escapeHtml(relativeTime(article.published_at))}</time>
         </div>
         <h3><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a></h3>
         ${article.summary ? `<p>${escapeHtml(trimSummary(article.summary))}</p>` : ""}
-        ${reasons.length ? `<div class="reason-list">${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}</div>` : ""}
+        ${reasons.length ? `<div class="reason-list">${reasons.map((reason) => `<span>${escapeHtml(t(reason))}</span>`).join("")}</div>` : ""}
         ${related}
-        <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(article.title)}" aria-pressed="${pinned}"${privateCatalogMode && privatePinDisabled(article) ? " disabled" : ""}>${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">Read original <i aria-hidden="true">↗</i></a></div></footer>
+        <footer><span>${escapeHtml(coverage)}</span><div class="story-footer-actions"><button class="pin-button${pinned ? " is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(article.id)}" aria-label="${t(pinned ? "Unpin" : "Pin")} ${escapeHtml(article.title)}" aria-pressed="${pinned}"${privateCatalogMode && privatePinDisabled(article) ? " disabled" : ""}>${pinned ? "★" : "☆"}</button><a href="${escapeHtml(safeUrl(article.url))}" target="_blank" rel="noopener noreferrer">${t("Read original")} <i aria-hidden="true">↗</i></a></div></footer>
       </div>
     </article>`;
 }
@@ -477,7 +582,7 @@ function updateStoryCard(card, article) {
   button.classList.toggle("is-pinned", pinned);
   if (privateCatalogMode) button.disabled = privatePinDisabled(article);
   button.setAttribute("aria-pressed", String(pinned));
-  button.setAttribute("aria-label", `${pinned ? "Unpin" : "Pin"} ${article.title}`);
+  button.setAttribute("aria-label", `${t(pinned ? "Unpin" : "Pin")} ${article.title}`);
   button.textContent = pinned ? "★" : "☆";
   card.querySelector("time").textContent = relativeTime(article.published_at);
 }
@@ -491,7 +596,7 @@ function renderNewStoriesBanner() {
       .filter(article => !knownIds.has(article.id)).length;
   }
   elements.newStories.hidden = state.view !== "latest" || count === 0;
-  elements.newStories.textContent = `${count} new ${count === 1 ? "story" : "stories"} · Show latest`;
+  elements.newStories.textContent = t(`${count} new ${count === 1 ? "story" : "stories"} · Show latest`, `新着${count}件を表示`);
 }
 
 function updateLaneCounts(counts, total) {
@@ -517,12 +622,12 @@ function renderTechSections(view) {
 
 function renderFilterDrawerSummary() {
   const source = state.source === "All"
-    ? "All sources"
+    ? t("All sources")
     : displaySources().find((item) => item.id === state.source)?.name || state.source;
   const period = state.view === "pinned" ? "All pins" : TIME_WINDOW_LABELS[state.timeWindow];
   const lane = state.lane === "All" ? "All types" : state.lane;
   const category = state.category === "All" ? "All categories" : state.category;
-  elements.filterDrawerSummary.textContent = [period, privateCatalogMode ? lane : "", category, source]
+  elements.filterDrawerSummary.textContent = [t(period), privateCatalogMode ? t(lane) : "", t(category), source]
     .filter(Boolean).join(" · ");
 }
 
@@ -545,6 +650,7 @@ function render(options = {}) {
     || !displaySources().some(source => source.id === state.source))) state.source = "All";
   // D1 includes older rows only while saved. Pins must use the latest response
   // even when Latest is holding its reading position until the banner is clicked.
+  brief.refresh();
   const view = selectMobileView(displayRows(), state, { privateSnapshot: privateCatalogMode });
   if (privateD1Mode && state.pendingPayload && state.view !== "pinned") {
     view.pinnedCount = selectMobileView(displayRows("pinned"), state, { privateSnapshot: true }).pinnedCount;
@@ -563,9 +669,20 @@ function render(options = {}) {
       [...articleSourceIds(row)].some(id => !state.disabledSources.has(id))).length;
   }
   elements.pinnedTotal.textContent = view.pinnedCount;
-  elements.feedKicker.textContent = state.view === "pinned" ? "Pinned signal" : "Latest signal";
-  elements.feedTitle.textContent = SECTION_TITLES.get(state.techSection) ||
-    (state.view === "pinned" && state.lane === "All" ? "Keep these close" : LANE_TITLES.get(state.lane));
+  if (!privateCatalogMode) {
+    elements.pinTools.hidden = state.view !== "pinned";
+    if (state.view === "pinned") renderMissingPins();
+    elements.backupPins.disabled = !state.pinned.size;
+    const missing = state.pinned.size - state.pinLinks.size;
+    const hidden = state.pinLinks.size - articles.length;
+    elements.pinCoverage.textContent = state.view === "pinned" ? [
+      missing > 0 ? t(`${missing} saved by ID only. Backups include these IDs.`, `IDのみ保存された${missing}件もバックアップに含まれます。`) : "",
+      hidden > 0 ? t(`${hidden} hidden by filters or source settings.`, `絞り込みや配信元の設定で${hidden}件が非表示です。`) : "",
+    ].filter(Boolean).join(" ") : "";
+  }
+  elements.feedKicker.textContent = t(state.view === "pinned" ? "Pinned signal" : "Latest signal");
+  elements.feedTitle.textContent = t(SECTION_TITLES.get(state.techSection) ||
+    (state.view === "pinned" && state.lane === "All" ? "Keep these close" : LANE_TITLES.get(state.lane)));
   elements.storyList.classList.toggle("is-compact", state.density === "compact");
   elements.storyList.hidden = articles.length === 0;
   elements.empty.hidden = articles.length > 0;
@@ -580,7 +697,9 @@ function render(options = {}) {
   }
   const allSourcesDisabled = Boolean(displaySources().length)
     && displaySources().every((source) => state.disabledSources.has(source.id));
-  if (allSourcesDisabled) {
+  if (state.payload.pinsOnly && state.view === "latest" && !privateCatalogMode) {
+    showEmptyState("Latest is unavailable", "Your saved links are available in Pinned.", "Open pins", "pinned");
+  } else if (allSourcesDisabled) {
     showEmptyState("All mobile sources are disabled", "Enable at least one source to rebuild this phone’s feed.", "Enable all sources", "enable-sources");
   } else if (state.view === "pinned" && !view.pinnedCount) {
     const hint = state.pinned.size
@@ -600,9 +719,9 @@ function render(options = {}) {
   const compact = state.density === "compact";
   elements.densityToggle.classList.toggle("is-active", compact);
   elements.densityToggle.setAttribute("aria-pressed", String(compact));
-  elements.densityToggle.setAttribute("aria-label", compact ? "Use comfortable cards" : "Use compact cards");
-  elements.densityToggle.title = compact ? "Use comfortable cards" : "Use compact cards";
-  elements.densityToggle.querySelector("span:last-child").textContent = compact ? "Comfort" : "Compact";
+  elements.densityToggle.setAttribute("aria-label", t(compact ? "Use comfortable cards" : "Use compact cards"));
+  elements.densityToggle.title = t(compact ? "Use comfortable cards" : "Use compact cards");
+  elements.densityToggle.querySelector("span:last-child").textContent = t(compact ? "Comfort" : "Compact");
   document.querySelectorAll(".time-window-button[data-time-window]").forEach((button) => {
     const active = button.dataset.timeWindow === state.timeWindow;
     button.classList.toggle("is-active", active);
@@ -612,9 +731,9 @@ function render(options = {}) {
 }
 
 function showEmptyState(title, hint, label, action) {
-  elements.empty.querySelector("h2").textContent = title;
-  elements.empty.querySelector("p").textContent = hint;
-  elements.clearFilters.textContent = label;
+  elements.empty.querySelector("h2").textContent = t(title);
+  elements.empty.querySelector("p").textContent = t(hint);
+  elements.clearFilters.textContent = t(label);
   elements.clearFilters.dataset.action = action;
 }
 
@@ -623,16 +742,20 @@ function updateConnection(online, cached = false, checking = false) {
   elements.connectionDot.classList.toggle("is-offline", !online || cached);
   const payload = state.pendingPayload || state.payload;
   if (!payload) return;
-  if (privateCatalogMode && !payload.articles.length) {
-    elements.updateStatus.textContent = "Catalog ready · no articles yet";
+  if (!privateCatalogMode && payload.pinsOnly) {
+    elements.updateStatus.textContent = t("Offline · local pins only");
     return;
   }
-  const generated = payload.generated_at ? relativeTime(payload.generated_at) : "at an unknown time";
+  if (privateCatalogMode && !payload.articles.length) {
+    elements.updateStatus.textContent = t("Catalog ready · no articles yet");
+    return;
+  }
+  const generated = payload.generated_at ? relativeTime(payload.generated_at) : t("at an unknown time");
   const newest = payload.articles.filter((article) => articleIsPublishable(article)).reduce((latest, article) => Math.max(latest, new Date(article.published_at).getTime()), 0);
-  const newestLabel = newest ? ` · newest story ${relativeTime(newest)}` : "";
+  const newestLabel = newest ? ` · ${t("newest story", "最新記事")} ${relativeTime(newest)}` : "";
   const prefix = privateCatalogMode ? (online ? "Catalog updated" : "Last catalog update")
     : checking ? "Stored copy · checking for updates" : cached ? "Offline copy" : "Feed published";
-  elements.updateStatus.textContent = `${prefix} ${generated}${newestLabel}`;
+  elements.updateStatus.textContent = `${t(prefix)} ${generated}${newestLabel}`;
 }
 
 function feedPayloadIsCompatible(payload) {
@@ -677,7 +800,7 @@ function applyFeed(payload, { store = false, position } = {}) {
     }
     // Saved-only stories need not be older than the in-snapshot pins.
     state.articles = chronologicalArticles(state.articles);
-    persistPinned();
+    syncStoredPins({ backfill: true });
     persistDisabledSources();
 
     render(position === undefined ? {} : { position });
@@ -734,7 +857,7 @@ function receiveFeed(payload, bookmarkRevision) {
     storeFeed(payload);
     // Stage stories, not cross-device changes to the displayed pin controls.
     if (syncPins) render();
-    else renderNewStoriesBanner();
+    else { brief.refresh(); renderNewStoriesBanner(); }
   } else {
     state.pendingPayload = null;
     applyFeed(payload, { store: true });
@@ -749,17 +872,20 @@ function renderFeedNotice({ offline = false } = {}) {
   if (privateSnapshotMode && !snapshotWindowChosen && state.timeWindow !== snapshotWindowPreference) {
     messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
   }
-  if (offline) messages.push(privateCatalogMode ? "Live refresh unavailable · showing articles already loaded in this tab" : "Live refresh unavailable · showing cached stories");
+  if (payload.pinsOnly && !privateCatalogMode) messages.push("Feed unavailable. You can still open and back up local pins.");
+  else if (offline) messages.push(privateCatalogMode ? "Live refresh unavailable · showing articles already loaded in this tab" : "Live refresh unavailable · showing cached stories");
   if (delayed && !privateCatalogMode) messages.push("Feed refresh is delayed.");
   if (delayed && privateSnapshotMode && !payload.pinsOnly) messages.push("This snapshot is older than 90 minutes. A refresh will only show a newer snapshot if one has been published.");
   const names = payload.unavailable_sources || [];
   if (payload.thumbnails_incomplete) messages.push("Some previews are unavailable; current articles are still shown.");
   if (state.savedUnavailable) messages.push("Saved articles are temporarily unavailable. You can still read the snapshot.");
-  if (state.pinStorageError) messages.push("This browser could not save your pins. Export pinned links before closing this tab.");
+  if (state.pinLimitReached) messages.push(LIMIT_MESSAGE);
+  if (state.pinReadError) messages.push(PIN_READ_WARNING);
+  if (state.pinStorageError) messages.push(PIN_WRITE_WARNING);
   const detail = names.length
-    ? `<details><summary>${names.length} ${names.length === 1 ? "source" : "sources"} unavailable</summary><span>Showing cached stories from ${names.map(escapeHtml).join(", ")}</span></details>`
+    ? `<details><summary>${t(`${names.length} ${names.length === 1 ? "source" : "sources"} unavailable`, `配信元${names.length}件を取得できません`)}</summary><span>${t("Showing cached stories from", "保存済みの記事を表示中")} ${names.map(escapeHtml).join(", ")}</span></details>`
     : "";
-  elements.notice.innerHTML = messages.map((message) => `<strong>${escapeHtml(message)}</strong>`).join(" ") + detail;
+  elements.notice.innerHTML = messages.map((message) => `<strong>${escapeHtml(t(message))}</strong>`).join(" ") + detail;
   elements.notice.hidden = messages.length === 0 && !names.length;
 }
 
@@ -852,12 +978,20 @@ async function fetchFeed() {
       updateConnection(false, true);
       renderFeedNotice({ offline: true });
       feedList.restorePosition(position);
+    } else if (!privateCatalogMode) {
+      // A shell upgrade can replace the HTTP cache before a new feed loads.
+      // Keep locally saved links accessible independently of either cache.
+      state.payload = { articles: [], sources: [], pinsOnly: true };
+      syncStoredPins();
+      render();
+      updateConnection(false, true);
+      renderFeedNotice({ offline: true });
     } else {
       elements.storyList.setAttribute("aria-busy", "false");
       elements.storyList.hidden = true;
       elements.empty.hidden = false;
-      elements.empty.querySelector("h2").textContent = "The mobile signal is unavailable";
-      elements.empty.querySelector("p").textContent = "Reconnect to the internet and try again.";
+      elements.empty.querySelector("h2").textContent = t("The mobile signal is unavailable");
+      elements.empty.querySelector("p").textContent = t("Reconnect to the internet and try again.");
       elements.notice.textContent = error.message;
       elements.notice.hidden = false;
     }
@@ -880,7 +1014,7 @@ let bookmarkToastTimer;
 function showBookmarkToast(message) {
   if (!bookmarkToast) return;
   window.clearTimeout(bookmarkToastTimer);
-  bookmarkToast.textContent = message;
+  bookmarkToast.textContent = t(message);
   if (message) bookmarkToastTimer = window.setTimeout(() => { bookmarkToast.textContent = ""; }, 5000);
 }
 
@@ -889,6 +1023,7 @@ function clearPrivateView({ signIn = false } = {}) {
   showBookmarkToast("");
   state.payload = null;
   state.pendingPayload = null;
+  brief.refresh();
   state.articles = [];
   state.pinned.clear();
   snapshotSaved.clear();
@@ -919,14 +1054,14 @@ function clearPrivateView({ signIn = false } = {}) {
   elements.clearSearchButtons.forEach(button => { button.hidden = true; });
   if (signIn) {
     state.view = "latest";
-    elements.feedKicker.textContent = "Private catalog";
-    elements.feedTitle.textContent = "Sign-in required";
+    elements.feedKicker.textContent = t("Private catalog");
+    elements.feedTitle.textContent = t("Sign-in required");
     document.querySelectorAll("[data-view]").forEach(button => {
       button.classList.remove("is-active");
       button.removeAttribute("aria-current");
     });
   }
-  elements.updateStatus.textContent = signIn ? "Sign-in required" : "Checking sign-in…";
+  elements.updateStatus.textContent = t(signIn ? "Sign-in required" : "Checking sign-in…");
   elements.sourceButtonList.replaceChildren();
   elements.sourceManagerList.replaceChildren();
   elements.sourceEnabledTotal.textContent = "—";
@@ -938,7 +1073,7 @@ function clearPrivateView({ signIn = false } = {}) {
   if (signIn) {
     const link = document.createElement("a");
     link.href = "./";
-    link.textContent = "Sign in again to open your private catalog";
+    link.textContent = t("Sign in again to open your private catalog");
     elements.notice.append(link);
   }
   elements.notice.hidden = !signIn;
@@ -991,7 +1126,7 @@ function selectLane(lane) {
   state.lane = lane;
   state.techSection = "";
   if (!privateCatalogMode && state.view === "latest") {
-    try { localStorage.setItem(storageKeys.lane, lane); } catch { /* optional start view */ }
+    savePreference(storageKeys.lane, lane);
   }
 }
 
@@ -1002,7 +1137,7 @@ function resetFilters() {
   state.search = "";
   if (state.view === "latest") {
     state.timeWindow = DEFAULT_WINDOW;
-    localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+    savePreference(storageKeys.timeWindow, state.timeWindow);
   }
   if (privateSnapshotMode && state.view === "latest") {
     snapshotWindowChosen = false;
@@ -1036,7 +1171,7 @@ document.addEventListener("click", (event) => {
     state.timeWindow = Object.prototype.hasOwnProperty.call(TIME_WINDOW_LABELS, timeWindowButton.dataset.timeWindow)
       ? timeWindowButton.dataset.timeWindow
       : "month";
-    localStorage.setItem(storageKeys.timeWindow, state.timeWindow);
+    savePreference(storageKeys.timeWindow, state.timeWindow);
     if (privateSnapshotMode) {
       snapshotWindowChosen = true;
       renderFeedNotice({ offline: state.feedCached });
@@ -1116,10 +1251,25 @@ document.addEventListener("click", (event) => {
       void updatePrivatePin(id, pinButton);
       return;
     }
-    state.pinned.has(id) ? state.pinned.delete(id) : state.pinned.add(id);
-    const hadError = state.pinStorageError;
-    persistPinned({ changed: true });
-    if (hadError || state.pinStorageError) renderFeedNotice({ offline: state.feedCached });
+    const wasPinned = state.pinned.has(id);
+    if (!syncStoredPins()) {
+      showBookmarkToast(state.pinReadError ? PIN_READ_WARNING : PIN_WRITE_WARNING);
+      renderFeedNotice({ offline: state.feedCached });
+      return;
+    }
+    if (!wasPinned && !state.pinned.has(id) && state.pinned.size >= PIN_LIMIT) {
+      state.pinLimitReached = true;
+      showBookmarkToast(LIMIT_MESSAGE);
+      renderFeedNotice({ offline: state.feedCached });
+      return;
+    }
+    const clearLimitNotice = state.pinLimitReached;
+    state.pinLimitReached = false;
+    elements.pinResult.textContent = "";
+    wasPinned ? state.pinned.delete(id) : state.pinned.add(id);
+    refreshPinLinks({ changed: true });
+    showBookmarkToast(state.pinStorageError ? PIN_WRITE_WARNING : "");
+    if (clearLimitNotice || state.pinStorageError) renderFeedNotice({ offline: state.feedCached });
     render();
     return;
   }
@@ -1146,6 +1296,10 @@ document.querySelector("#enable-all-sources").addEventListener("click", () => {
 });
 
 elements.clearFilters.addEventListener("click", () => {
+  if (elements.clearFilters.dataset.action === "pinned") {
+    document.querySelector('[data-view="pinned"]').click();
+    return;
+  }
   if (elements.clearFilters.dataset.action === "latest") {
     document.querySelector('[data-view="latest"]').click();
     return;
@@ -1227,6 +1381,7 @@ document.addEventListener("visibilitychange", () => {
 window.setInterval(() => {
   if (document.visibilityState !== "visible" || feedLoadPromise) return;
   const position = feedList.capturePosition();
+  brief.refresh();
   updateConnection(navigator.onLine, state.feedCached);
   renderFeedNotice({ offline: state.feedCached });
   // The 24-hour cutoff advances even offline or while new stories are staged.
@@ -1236,7 +1391,7 @@ window.setInterval(() => {
 }, 60 * 1000);
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
+  if (brief.dialog.open || event.key !== "Escape") return;
   if (!elements.sourceManagerPanel.hidden) closeSourceManager();
   else if (!elements.filterContent.inert) {
     setFilterDrawerExpanded(false);
@@ -1258,7 +1413,7 @@ elements.scrollTop.addEventListener("click", () => {
 
 elements.densityToggle.addEventListener("click", () => {
   state.density = state.density === "compact" ? "comfortable" : "compact";
-  localStorage.setItem(storageKeys.density, state.density);
+  savePreference(storageKeys.density, state.density);
   render();
 });
 
@@ -1296,7 +1451,14 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v33").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v34").catch(() => {}));
 }
 
+installLanguage(() => {
+  if (elements.pinResult) elements.pinResult.textContent = "";
+  showBookmarkToast("");
+  render();
+  updateConnection(navigator.onLine, state.feedCached);
+  renderFeedNotice({ offline: state.feedCached });
+});
 loadFeed();

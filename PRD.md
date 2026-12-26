@@ -224,6 +224,12 @@ And is actively interested in:
 - Provide Latest Signal and Pinned views, plus information-type and category
   filtering, source selection, publication-window filtering, text and hashtag
   search.
+- Offer Japanese and English interface controls in the public reader and
+  desktop dashboard. Preserve the original publisher text.
+- Offer a skimmable Daily brief with up to three linked details beyond the
+  headlines. Label generated notes and excerpts, respect hidden sources and
+  include the feed timestamp, a rolling 24-hour view and Japan calendar days.
+  Show a side preview on wide public screens and keep bottom navigation on phones.
 - Keep mobile stories in one flat newest-first chronology without a separate
   recency board. Default to compact cards while retaining an existing layout
   preference. Render 40 stories initially, then load more near the list end or
@@ -242,8 +248,9 @@ And is actively interested in:
 - Keep All, Tech, Industry and Business visible in the sticky header. Within
   Tech, offer separate views for tutorials, updates and research. Keep category,
   source and publication windows, including the last 24 hours, in the drawer.
-- Retain pinned links in the public reader after feed rollover. Keep them
-  local to the browser and offer a plain-text export.
+- Retain pinned links in the public reader after updates and feed rollover.
+  Keep them local to the browser, warn at capacity, and support both a
+  plain-text export and a restorable backup that preserves existing pins.
 - Provide a persistent fast-jump action that lands on the first visible article
   rather than animating to the document origin.
 - Let each phone enable or disable hosted sources independently, storing the

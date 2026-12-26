@@ -37,7 +37,7 @@ BATCH_SIZE = 8
 RECENT_HOURS = 36
 BACKFILL_DAYS = 7
 MAX_OUTPUT_TOKENS = 650
-# Project-side estimate, shared by classification and grouping. Not an
+# Project-side estimate, shared by classification, grouping and reading tips. Not an
 # account-wide balance. Rates for @cf/qwen/qwen3.8-27b, December 2026:
 # https://developers.cloudflare.com/workers-ai/platform/pricing/
 DAILY_NEURONS = 8_000
@@ -313,9 +313,16 @@ def main() -> None:
         if args.output.resolve().is_relative_to(args.source.resolve()):
             raise ValueError("Publish copy must be separate from the baseline")
         baseline = read_json(args.source / "feed.json", MAX_FILE)
+        started = monotonic()
+        category_calls = 0
+
         def run(items, *, timeout, prompt=PROMPT):
+            nonlocal category_calls
+            if prompt == PROMPT:
+                category_calls += 1
             reserve_neurons(args.cache.with_name("ai-usage.json"), items, prompt=prompt)
             return infer(account, token, items, timeout=timeout, prompt=prompt)
+
         enriched = baseline
         if args.duplicate_cache:
             from mobile.ai_duplicates import group
@@ -345,6 +352,18 @@ def main() -> None:
         n = sum(row.get("story_type_source") == "model" for row in enriched["articles"])
         if not n and not pairs:
             parser.exit(2, "No validated AI categories or groups; use the baseline release.\n")
+        if not args.skip_categories:
+            from mobile.ai_brief import reading_tips
+            # Tips must never displace classification or risk the publisher's
+            # 80-second deadline. All attempts share the existing reservation.
+            spare = category_calls < MAX_REQUESTS and monotonic() - started < 55
+            try:
+                tips = reading_tips(enriched, args.cache.with_name("ai-brief.json"), run if spare else None)
+                if tips:
+                    enriched = {**enriched, "reading_tips": tips}
+                    print(f"Included {len(tips)} excerpt-backed reading tips.")
+            except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+                print("No optional reading tips. The reader can still use the published excerpts.")
         create_release(args.source, args.output, enriched)
         print(f"Published copy has {n} validated story types and {pairs} AI groups; baseline history is unchanged.")
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):

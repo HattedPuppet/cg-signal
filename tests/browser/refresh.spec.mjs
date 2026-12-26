@@ -30,7 +30,7 @@ test("public reader revalidates redirected feeds through its service worker", as
   const files = new Map();
   for (const [dir, names] of Object.entries({
     "mobile/site": ["index.html", "app.js", "feed-list.mjs", "styles.css", "sw.js", "manifest.json"],
-    static: ["domain.mjs", "mobile-view.mjs", "icon-192.png", "icon-512.png"],
+    static: ["domain.mjs", "mobile-view.mjs", "daily-brief.mjs", "daily-brief.css", "language.mjs", "pins.mjs", "icon-192.png", "icon-512.png"],
   })) {
     for (const name of names) files.set("/" + name, readFileSync(new URL(`../../${dir}/${name}`, import.meta.url)));
   }
@@ -49,7 +49,15 @@ test("public reader revalidates redirected feeds through its service worker", as
   try {
     await once(release.listen(0, "127.0.0.1"), "listening");
     await once(reader.listen(0, "127.0.0.1"), "listening");
+    await page.addInitScript(() => {
+      // An unrelated cache must not be swallowed on activation or used
+      // for offline navigation to the language-specific reader.
+      window.otherCache = caches.open("unrelated").then(async cache => {
+        await cache.put("./?lang=ja", new Response("other app", { headers: { "Content-Type": "text/html" } }));
+      });
+    });
     await page.goto(`http://127.0.0.1:${reader.address().port}/`);
+    await page.evaluate(() => window.otherCache);
     await expect(page.locator("#story-list")).toContainText("Release 1");
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const refresh = page.locator("#refresh-feed");
@@ -65,6 +73,22 @@ test("public reader revalidates redirected feeds through its service worker", as
 
     await page.evaluate(() => localStorage.removeItem("cg-signal-mobile:last-feed"));
     await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator("#update-status")).toContainText("Offline copy");
+    await expect(page.locator("#story-list")).toContainText("Release 2");
+    await page.locator(".bottom-nav [data-open-brief]").click();
+    await expect(page.getByRole("dialog", { name: "Daily brief" })).toContainText("Release 2");
+    await page.keyboard.press("Escape");
+    await page.locator("[data-language-toggle]").click();
+    await page.reload();
+    await expect(page.locator("#story-list")).toContainText("Release 2");
+    await expect(page.locator("#update-status")).toContainText("オフライン版");
+    expect(await page.evaluate(() => caches.has("unrelated"))).toBe(true);
+    await page.locator(".bottom-nav [data-open-brief]").click();
+    await expect(page.getByRole("dialog", { name: "今日の要点" })).toContainText("この期間は要点をまとめられる本文がまだありません");
+    await page.goto(new URL("index.html?lang=ja", page.url()).href);
+    await expect(page.locator("#update-status")).toContainText("オフライン版");
+    await page.locator("[data-language-toggle]").click();
     await page.reload();
     await expect(page.locator("#update-status")).toContainText("Offline copy");
     await expect(page.locator("#story-list")).toContainText("Release 2");

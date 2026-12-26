@@ -54,7 +54,36 @@ anchor across reloads. The public reader remembers the section selected in
 Latest and the publication window between tabs. Tech filters use existing
 story labels and fall back to topic tags. Articles without a match remain in All tech.
 
-The public reader stores up to 1,500 pin IDs and compact link records locally.
-It backfills links for older IDs found in the feed. Links to stories that left
-the feed appear only in Pinned. Users can export links as text or IDs as JSON.
-These records do not include excerpts or images and do not sync across sites.
+At 1,000 CSS pixels and above the public reader places navigation and daily
+highlights beside the feed. On smaller screens navigation stays at the bottom.
+Switch the interface with **日本語 / English**, or open `?lang=ja` or
+`?lang=en`. The preference is local. Publisher text stays in its original
+language. The shared `static/daily-brief.mjs` presents up to three linked
+details from the loaded feed for the last 24 hours, today or yesterday in
+Japan time. An offline copy works too.
+
+When the existing category enrichment is enabled, `mobile/ai_brief.py` can
+borrow one unused classification request after labels are assigned. It uses
+the same daily estimate and limits attempts to once per eight hours via the
+publisher's Actions cache. A cache miss can reset the estimate. No new model
+credentials or reader-side requests are needed. The prompt gets only the
+public title, excerpt and lane under temporary IDs. A generated tip needs a
+matching quote from the excerpt that adds information beyond the headline.
+This verifies provenance but cannot prove the paraphrase is correct. The
+reader labels AI notes, links to the publisher and falls back to relevant
+original sentences if evidence is missing or the model is unavailable.
+The release copy alone carries these tips. Baseline history, the separate
+`briefing.json` artifact and bookmark lookup records remain unchanged.
+
+Public pins retain the `cg-signal-mobile:pinned` and
+`cg-signal-mobile:pin-links` storage keys across releases. The service worker
+rotates app caches independently. At 1,500 pins the reader declines new pins
+without removing the oldest. Links to stories that left the feed appear only
+in Pinned, even if the feed cache is missing.
+
+**Pinned → Back up pins** downloads a JSON file containing IDs and available
+link records, excluding images and excerpts. **Restore pins** validates it and
+adds missing pins. The old ID-only JSON also works, but it needs matching
+articles to recover their links. Plain-text export remains available for
+reading. Back up before clearing site data or changing devices, browser
+profiles or sites. Public pins never sync automatically.

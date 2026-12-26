@@ -1,3 +1,5 @@
+import { language, t } from "./language.mjs?v=20261227-v34";
+
 /** Own the feed's rendered cards, incremental range, and viewport anchor. */
 export class FeedList {
   constructor({ list, moreButton, stickyHeader, renderCard, updateCard }) {
@@ -67,7 +69,7 @@ export class FeedList {
 
     let cursor = this.list.firstElementChild;
     for (const article of visible) {
-      const signature = JSON.stringify(article);
+      const signature = language + JSON.stringify(article);
       let card = this.cards.get(article.id);
       if (!card || card.signature !== signature) {
         const template = document.createElement("template");
@@ -88,7 +90,8 @@ export class FeedList {
 
     const remaining = articles.length - visible.length;
     this.moreButton.hidden = remaining <= 0;
-    this.moreButton.textContent = `Show ${Math.min(40, remaining)} more stories · ${visible.length} of ${articles.length}`;
+    this.moreButton.textContent = t(`Show ${Math.min(40, remaining)} more stories · ${visible.length} of ${articles.length}`,
+      `さらに${Math.min(40, remaining)}件を表示（全${articles.length}件中${visible.length}件）`);
     const anchor = this.cards.get(position?.id)?.node;
     if (anchor && this.limit < articles.length) {
       const requestedScroll = scrollY + anchor.getBoundingClientRect().top - position.top;

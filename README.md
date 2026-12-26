@@ -111,7 +111,28 @@ valid result. When Pages is inaccessible, the latest successful `main` run of
 just `briefing.json`. Compare the parsed array length to `article_count` and
 check the feed timestamp against the actual run time before reporting coverage.
 
-### Reading on mobile
+### Reading on phones and desktops
+
+Open the [public reader](https://cg-signal-public.hattedpuppet.workers.dev/)
+without signing in or [open it in Japanese](https://cg-signal-public.hattedpuppet.workers.dev/?lang=ja).
+The **日本語 / English** button switches the interface and remembers your
+choice in this browser. The initial setting follows the browser language.
+Article titles and excerpts stay in the publisher's language.
+
+On phones, use the navigation at the bottom. At 1,000
+pixels and wider, navigation and a preview of the last 24 hours sit beside
+the feed. The separate local desktop dashboard keeps its own saved articles
+in SQLite.
+
+**今日の要点 / Daily brief** opens on the last 24 hours in both readers.
+**Today** and **Yesterday** use Japan time. Skim up to three specific details
+from the loaded feed. Tap any note to open the original, or expand the list
+of source headlines. The public release can include short, labeled AI notes
+with supporting text from a publisher's excerpt. Check the linked source
+before relying on a generated detail. Where a note is unavailable, both
+readers select an original excerpt. The brief respects hidden sources,
+ignores temporary search and category filters, and works with a cached feed.
+Opening it never calls an AI service. Check the feed timestamp for delays.
 
 The mobile edition opens to **Latest Signal**, sorted newest first. Tap **Tech**
 or **Industry** in the sticky header to switch directly between technical
@@ -147,11 +168,21 @@ The header and filter drawer share one compact sticky surface: tap or swipe its
 handle to pull the full controls out. A persistent Top button jumps directly to
 the first visible article without a smooth-scroll delay.
 
-**Pinned** keeps up to 1,500 links in this browser, even after stories leave
-the feed. It ignores publication windows and still supports the other filters.
-**Export pinned links** downloads titles, publishers and URLs as text. Export
-before clearing site data. Older ID-only pins gain links when a matching story
-is in a stored or live feed. The ID download also includes unmatched pins.
+**Pinned** keeps up to 1,500 links across updates and feed rollover. A full
+list rejects new pins and keeps the oldest ones. Check filters and disabled
+sources if an item appears to be missing. Publication windows never hide pins.
+
+Public pins belong to the current site, device and browser profile. Cloudflare
+and GitHub Pages have separate storage. Clearing site data, browser eviction or
+ending a private browsing session can remove local pins. To keep a copy or
+switch devices, choose **Pinned → Back up pins** and save the JSON file.
+On the destination, choose **Pinned → Restore pins**. This adds missing pins
+without replacing existing ones. Keep the file private as it lists your
+reading choices. Links point to publisher sites and omit full articles and
+images. **Export pinned links** still produces plain text. Older ID-only
+exports restore IDs and recover links when the article is available locally.
+Use **Manage pins without links** in Pinned to select and confirm removal
+of an individual unmatched ID if you need space.
 
 Source selection never requires opening a separate discovery panel. The optional
 **Manage sources** sheet is only for hiding or restoring sources on this device.
@@ -182,7 +213,10 @@ batch can cover harder stories up to seven days old. No extra request starts
 for older items. Duplicate checks can use one separate request. A failed or
 uncertain decision leaves the local classification in place.
 
-Both tasks share a conservative estimate of 8,000 neurons per UTC day in
+If classification has an unused request, the publisher can use it for
+reading notes at most once per eight hours while the cache is available.
+Classification, duplicate checks and notes share the same conservative
+estimate of 8,000 neurons per UTC day in
 `.mobile-cache/ai-usage.json`. It reserves the full output limit and estimates
 input tokens from UTF-8 length before each attempt. This is a local safeguard.
 Losing the Actions cache can reset the estimate, and usage by other projects
