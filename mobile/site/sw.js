@@ -1,5 +1,5 @@
-const CACHE_NAME = "cg-signal-mobile-v37";
-const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v37", "./app.js?v=20261227-v37", "./domain.mjs?v=20261227-v37", "./feed-list.mjs?v=20261227-v37", "./language.mjs?v=20261227-v37", "./pins.mjs?v=20261227-v37", "./pairing.mjs?v=20261227-v37", "./pin-sync.mjs?v=20261227-v37", "./mobile-view.mjs?v=20261227-v37", "./sw.js?v=20261227-v37", "./daily-brief.mjs?v=20261227-v37", "./daily-brief.css?v=20261227-v37", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "cg-signal-mobile-v38";
+const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v38", "./app.js?v=20261227-v38", "./domain.mjs?v=20261227-v38", "./feed-list.mjs?v=20261227-v38", "./language.mjs?v=20261227-v38", "./pins.mjs?v=20261227-v38", "./pairing.mjs?v=20261227-v38", "./pin-sync.mjs?v=20261227-v38", "./mobile-view.mjs?v=20261227-v38", "./sw.js?v=20261227-v38", "./daily-brief.mjs?v=20261227-v38", "./daily-brief.css?v=20261227-v38", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));

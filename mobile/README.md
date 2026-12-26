@@ -75,6 +75,14 @@ publisher rechecks the text on each release. The reader rechecks both sources
 against the selected period and source preferences. A match establishes
 provenance but cannot prove the interpretation. Without AI the reader can
 still compare named tools that share a workflow and select intact passages.
+
+The overview considers all eligible stories in the window, including
+headline-only items. If a supported comparison is unavailable, it can
+instead group production coverage with two distinct angles. Industry
+groups require three or more articles across at least two angles. Only
+one group per lane is shown. Expand a group to check every original. The
+counts refer to articles, so several reports may describe one event.
+Grouping happens in the browser and needs no extra model calls.
 No general trend is inferred from a software tag count.
 The release copy alone carries these tips. Baseline history, the separate
 `briefing.json` artifact and bookmark lookup records remain unchanged.

@@ -1,5 +1,5 @@
-import { t } from "./language.mjs?v=20261227-v37";
-import { claim, offer, offerPending, cancelOffer, exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261227-v37";
+import { t } from "./language.mjs?v=20261227-v38";
+import { claim, offer, offerPending, cancelOffer, exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261227-v38";
 
 const SESSION = "cg-signal-mobile:pin-sync-v1";
 
