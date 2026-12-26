@@ -10,9 +10,9 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261226-v32";
-import { selectMobileView } from "./mobile-view.mjs?v=20261226-v32";
-import { FeedList } from "./feed-list.mjs?v=20261226-v32";
+} from "./domain.mjs?v=20261227-v33";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v33";
+import { FeedList } from "./feed-list.mjs?v=20261227-v33";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -1279,7 +1279,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261226-v32").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v33").catch(() => {}));
 }
 
 loadFeed();

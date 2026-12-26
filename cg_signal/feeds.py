@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .article_policy import PUBLICATION_CLOCK_SKEW, article_is_publishable
+from .article_policy import PUBLICATION_CLOCK_SKEW, article_is_publishable, mark_automaton_interviews
 from .classification import (
     apply_article_classification,
     classify_lane,
@@ -89,12 +89,9 @@ def _cluster_source_articles(articles: list[dict[str, Any]], sources: list[dict[
                    "source_site": publisher["site"], "accent": publisher["accent"]}
         stories.append(row)
 
-    # Keep publisher identity stable for saved links. A section is neither
-    # independent corroboration nor a second link in Related coverage.
     clusters = cluster_articles(stories)
     for row in clusters:
-        if row["url"] in interview_urls or any(item["url"] in interview_urls for item in row["related"]):
-            row["sources"].append({key: interviews[key] for key in ("id", "name", "accent")})
+        mark_automaton_interviews(row, interviews, feed_urls=interview_urls)
     return clusters
 
 

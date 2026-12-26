@@ -63,6 +63,16 @@ class AutomaticGroupingTests(unittest.TestCase):
                 result = grouping.group(original, {}, lambda *_args, **_kwargs: self.fail("should not call Qwen"))
                 self.assertIs(result, original)
 
+    def test_section_filter_is_never_replaced_by_grouping(self):
+        cache = {}
+        grouping.group(feed(self.a, self.b), cache, model)
+        self.assertTrue(cache)
+        section = {"id": "site-1-interviews", "publisher_id": self.a["source_id"]}
+        marked = {**self.a, "sources": [{"id": self.a["source_id"]}, section]}
+        for original in (feed(marked, self.b), feed(self.b, marked)):
+            result = grouping.group(original, cache, lambda *_a, **_k: self.fail("no grouping request"))
+            self.assertIs(result, original)
+
     def test_group_never_exceeds_nested_reader_limits(self):
         for field, value in (("source", "😀" * 151), ("source_id", "x" * 201), ("accent", "y" * 101)):
             for index in (0, 1):

@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from cg_signal.article_policy import article_is_publishable  # noqa: E402
+from cg_signal.article_policy import article_is_publishable, mark_automaton_interviews  # noqa: E402
 from cg_signal.classification import apply_article_classification, classify_topics  # noqa: E402
 from cg_signal.story_types import tech_story_type  # noqa: E402
 from mobile.catalog_records import write_catalog_records  # noqa: E402
@@ -198,7 +198,10 @@ def sanitize_article(value: Any) -> dict[str, Any]:
         accent = bounded_string(item.get("accent"), maximum=100)
         if source_id is None or name is None or site is None:
             continue
-        sources.append({"id": source_id, "name": name, "site": site, "accent": accent or ""})
+        entry = {"id": source_id, "name": name, "site": site, "accent": accent or ""}
+        if source_id == "automaton-interviews" and item.get("publisher_id") == "automaton":
+            entry["publisher_id"] = "automaton"
+        sources.append(entry)
     numeric = {}
     for field, default in (("source_count", len(sources) or 1), ("cluster_size", 1), ("priority_score", 0)):
         raw = value.get(field, default)
@@ -431,6 +434,13 @@ def merge_feed_history(
         for source in current["sources"]
         if source.get("id")
     }
+    # The section's RSS window is shorter than the mobile history. Recover
+    # membership for earlier stories while both filters are configured.
+    interviews = sources_by_id.get("automaton-interviews")
+    if interviews and "automaton" in sources_by_id:
+        for article in merged_articles:
+            if article["id"] in carried_ids and len(article["sources"]) < MAX_RELATED:
+                mark_automaton_interviews(article, interviews)
     sources_by_id.update(
         {
             source["id"]: source

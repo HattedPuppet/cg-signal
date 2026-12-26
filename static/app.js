@@ -587,6 +587,7 @@ function filteredArticles(pool) {
 
 function sourceStack(article) {
   return article.sources
+    .filter(source => !source.publisher_id)
     .slice(0, 5)
     .map(
       (source) =>

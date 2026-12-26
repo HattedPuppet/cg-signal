@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { selectMobileView } from "../../static/mobile-view.mjs";
+import { displayedCoverage } from "../../static/domain.mjs";
 
 const now = new Date("2026-11-30T12:00:00Z");
 const articles = [
@@ -21,6 +22,38 @@ test("phone facets exclude only their own selection and preserve card order", ()
   const partial = selectMobileView(articles, { ...filters, disabledSources: new Set(["one"]) }, { now });
   assert.deepEqual(ids(partial), ["b", "c"]);
   assert.equal(partial.pinnedCount, 1);
+});
+
+test("interview filters preserve the right link and count publishers in either lead order", () => {
+  const main = { id: "automaton", name: "AUTOMATON" };
+  const section = { id: "automaton-interviews", name: "AUTOMATON Interviews", publisher_id: main.id };
+  const other = { id: "blender-developers", name: "Blender Developers" };
+  const article = { ...articles[0], sources: [other, main, section], source_count: 2 };
+  const project = (lead, disabled) => {
+    const disabledSources = new Set(disabled);
+    const selection = disabledSources.has(section.id) ? "All" : section.id;
+    const view = selectMobileView([lead], { ...filters, disabledSources, source: selection }, { now });
+    assert.deepEqual(ids(view), [lead.id]);
+    return displayedCoverage(view.visible[0], disabledSources);
+  };
+  const interviewLead = { ...article, source_id: main.id, related: [{ source: other.name }] };
+  for (const disabled of [[other.id], [other.id, main.id], [other.id, section.id]]) {
+    const visible = project(interviewLead, disabled);
+    assert.equal(visible.source_count, 1);
+    assert.deepEqual(visible.related, []);
+  }
+  // Public history can contain links with only the source name.
+  for (const info of [{ source: section.name }, { source: section.name, source_id: section.id }]) {
+    const link = { ...info, url: "https://automaton-media.com/articles/interviewsjp/test" };
+    const otherLead = { ...article, source_id: other.id, related: [link, { source: main.name }] };
+    const sectionOnly = project(otherLead, [main.id]);
+    assert.deepEqual(sectionOnly.related, [link]);
+    assert.equal(sectionOnly.source_count, 2);
+    assert.deepEqual(project(otherLead, [section.id]).related, otherLead.related);
+    const neither = project(otherLead, [main.id, section.id]);
+    assert.equal(neither.source_count, 1);
+    assert.deepEqual(neither.related, []);
+  }
 });
 
 test("the private pin badge counts bookmark keys while public pins count IDs", () => {
