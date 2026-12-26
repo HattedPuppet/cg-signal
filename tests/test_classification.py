@@ -1,9 +1,142 @@
 import unittest
 
 from cg_signal.classification import classify_lane
+from cg_signal.story_types import RESEARCH, TOOLS, TUTORIALS, tech_story_type
 
 
 class LaneClassificationTests(unittest.TestCase):
+    def test_player_news_and_merchandise_do_not_become_production_stories(self):
+        cases = (
+            ("A VFX T-shirt is now available", "A special edition for fans"),
+            ("The VFX shortlist for the awards", "An executive announced the nominees"),
+            ("宿屋経営シミュレーションゲーム『森の宿』体験版が登場", "街づくりも楽しめる"),
+            ("初の移植版『空の旅』が発売", "新しい描画技術を採用"),
+            ("『島』DLCが登場", "新規制作した3Dモデルを追加"),
+            ("新作ゲームが早期アクセス開始", "開発会社の社長が事業についても語った"),
+            ("Studio confirms a new sequel", "The original had two million copies sold"),
+            ("RPG update adds a new level", "The developers used Unreal Engine 5"),
+            ("リアリティ番組『The Big Experiment』のトレーラーが公開", "来月放送開始"),
+            ("Explore a cave in this Paper Castle-inspired platformer", ""),
+        )
+        for title, summary in cases:
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, summary, "80-level"), "Industry")
+
+    def test_technical_subject_and_format_are_independent_of_software_and_publisher(self):
+        cases = (
+            ("Unity 7 Beta is here", "The release includes new features", TOOLS),
+            ("Blenderのアドオンが公開", "最新のツールは利用規約にも対応", TOOLS),
+            ("ゲーム制作ツールの大型アプデ", "Godotを採用しオンライン対応", TOOLS),
+            ("水面シミュレーション用プラグインが公開", "", TOOLS),
+            ("Blender 5.3 shader tutorial", "Plugin update available", TUTORIALS),
+            ("VFX breakdown of a simulation game trailer", "A DLC release", TUTORIALS),
+            ("シミュレーションゲームの制作工程を解説", "社長が講演", TUTORIALS),
+            ("『街』の移植版で使った最適化手法を解説", "", TUTORIALS),
+            ("書籍『背景の描き分け』が発売", "背景制作の入門書", TUTORIALS),
+            ("UE5向け動画生成AIの論文が公開", "新しいモデルが登場", RESEARCH),
+            ("New research on real-time rendering", "A new tool is available", RESEARCH),
+        )
+        for title, summary, section in cases:
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, summary, "gamebusiness"), "Tech & Development")
+                self.assertEqual(tech_story_type(title, summary), section)
+        self.assertIsNone(tech_story_type("An evening with Blender artists"))
+
+    def test_engine_versions_and_quoted_titles_do_not_determine_the_subject(self):
+        for title in (
+            "『Blender 5.3』正式リリース",
+            "『Blender5.3』正式リリース",
+            "『Houdini 21.0』正式リリース",
+            "『Houdini 21.0』体験版を配信",
+            "『Maya 2027』体験版の配信を開始",
+            "Steamで無料3Dモデリングツール『Clay』配信開始",
+            "作家によるBlender向けアドオン「Stone」がリリース",
+            "『Maya 2027』正式リリース",
+            "『ZBrush』を配信開始",
+            "無料ツール『Rig Kit』を配信開始",
+            "3Dモデリングツール『My App』発売",
+            "環境アセット『Stone Walls』を配信開始",
+            "ゲーム用アセット『Grass』を配信開始",
+            "3Dソフト『Clay』発売",
+            "ゲーム開発関連ツールのリリースまとめ",
+            "ゲームエンジン『Godot 5.0』正式リリース",
+            "Blender用無料アドオン『Fast Rig』を配信開始",
+            "ゲーム開発ツール『Art Kit』アップデート配信",
+            "Unity 7で開発したアドオン『Rig Kit』正式リリース",
+            "New game animation tools released",
+            "Unreal Engine 5 game development toolkit released",
+            "Unity 7 game engine gets a new patch",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "automaton"), "Tech & Development")
+                self.assertEqual(tech_story_type(title), TOOLS)
+        for title in (
+            "Unreal Engine 5 game gets a release date",
+            "Unreal Engine 5 RPG gets a new patch",
+            "Unreal Engine 5 RPG 'Crimson Desert' gets a new patch",
+            "Unreal Engine 5 RPG Crimson Desert gets a release date",
+            "Unreal Engine 5 RPG Crimson Desert announces its beta",
+            "New trailer for a Unity 7-powered indie game",
+            "Unreal Engine 5 Game Is Coming to Steam in Early Access",
+            "Co-op shooter built in Unity 7 launches next month",
+            "Unity 7-powered RPG comes to Steam",
+            "Unity 7で開発した『空の島』正式リリース",
+            "Unity 7で開発した「空の島」正式リリース",
+            "Unity 7で開発した『空の島』がリリース",
+            "Godot 4によるローグライク『空の島』正式リリース",
+            "『島』大型アプデでゲームエンジンを刷新",
+            "3Dモデルをなでられるアプリ『海辺』配信開始",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "Rendering powered by a new tool", "80-level"), "Industry")
+
+    def test_production_subject_outweighs_event_words(self):
+        for title in (
+            "Source code released for the indie game",
+            "Shader optimization for the next RPG patch",
+            "VFX techniques for the new RPG trailer",
+            "Motion capture for a game trailer",
+            "Motion capture for the new gameplay trailer",
+            "How a shader was made for a new gameplay trailer",
+            "Making the game trailer in Unreal Engine 5",
+            "ゲームの体験版に合わせてHoudiniでのVFX制作を解説",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "80-level"), "Tech & Development")
+
+    def test_event_and_book_announcements_depend_on_what_they_offer(self):
+        cases = (
+            ("制作会社の採用基準を聞ける中途向け転職イベントが開催", "Business"),
+            ("ゲームの開発環境を紹介する合同採用イベント", "Business"),
+            ("エンジニアの採用コストを企業に調査", "Business"),
+            ("復刻ゲームが権利問題で一時販売停止", "Business"),
+            ("会員の個人情報が漏えい", "Business"),
+            ("Registration opens for SIGGRAPH Asia", "Industry"),
+            ("Games made in Unreal Engine 5 nominated at the Game Awards", "Industry"),
+            ("ツクールで作ったゲームを大募集。フェスで試遊も", "Industry"),
+            ("ゲーム業界イベントでの講演タイムテーブル発表", "Industry"),
+            ("ゲーム制作ツールがLive2Dをサポート。作品コンテストも開催", "Tech & Development"),
+            ("書籍『ゲームデザイン入門』が発売", "Tech & Development"),
+            ("ゲームデザインを教える新著『考える力』が発売", "Tech & Development"),
+            ("書籍『島の冒険』公式ファンブック発売", "Industry"),
+            ("『海辺』攻略本がセール中。開発秘話も収録", "Industry"),
+            ("背景アートの書籍『ゲーム用の木のつくり方』が発売", "Tech & Development"),
+            ("SIGGRAPH Asia research paper on lighting", "Tech & Development"),
+            ("ゲーム業界イベントの講演資料を公開", "Tech & Development"),
+        )
+        for title, lane in cases:
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "gamemakers"), lane)
+
+    def test_business_evidence_can_outweigh_technical_or_player_terms(self):
+        for title in ("Blender developer announces layoffs", "VFX studio is shutting down",
+                      "制作会社がエンジニアの採用活動を開始", "『島』の累計販売本数が100万本を突破",
+                      "ゲームエンジン開発会社を子会社化", "New game passes 2 million copies sold",
+                      "デザイン企業が海外支社を設立", "開発会社が大手の傘下入り",
+                      "How the Unreal Engine EULA is changing", "ゲーム業界の従業員数を調査"):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "80-level"), "Business")
+
     def test_official_unreal_release_is_technical(self):
         self.assertEqual(
             classify_lane("Unreal Engine 5.8 is now available", "Rendering and workflow features", "unreal-engine"),

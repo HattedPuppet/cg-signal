@@ -336,8 +336,11 @@ test("one-tap mobile sections, technical filters and remembered start lane work 
     const payload = expandedMobilePayload(await (await page.request.get(url + "feed.json")).json(), 6);
     const [tutorial, update, paper, news, business, older] = payload.articles;
     for (const row of payload.articles) row.lane = "Tech & Development";
-    tutorial.story_type = "Tutorials & Breakdowns";
+    expect(tutorial).toMatchObject({ story_type: "Tutorials & Breakdowns", story_type_source: "rules" });
     update.story_type = "Tools & Updates";
+    // Old releases only used topic tags. Remove the fixture's generated label.
+    delete paper.story_type;
+    delete paper.story_type_source;
     paper.topic_tags = ["Research & emerging tech"];
     news.lane = "Industry";
     business.lane = "Business";

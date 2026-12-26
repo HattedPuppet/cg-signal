@@ -117,8 +117,11 @@ The mobile edition opens to **Latest Signal**, sorted newest first. Tap **Tech**
 or **Industry** in the sticky header to switch directly between technical
 articles and industry news. **All** and **Business** are also available.
 The public reader remembers the section you last selected in Latest.
-Within **Tech**, choose **Tutorials**, **Updates**, or **Research**. **All tech**
-includes stories without those labels. The counts reflect your other filters.
+Within **Tech**, choose **Tutorials**, **Updates**, or **Research**. A story
+can have both a software tag and a section, so a Blender tutorial appears
+under both Blender and Tutorials. **All tech** also includes stories whose
+format is unclear. The counts reflect your other filters.
+
 Open **Filters** for **Last 24 hours**, **This month**, **Last 3 months**,
 or **All available**, plus category and source choices. Search supports plain
 text and hashtags. The reader also works offline after the first load.
@@ -163,6 +166,30 @@ The export uses an explicit field allowlist. It never publishes the desktop
 SQLite article history, saved IDs, or any `.cache` file. Learning
 Library, History, and desktop source configuration remain desktop-only;
 mobile source enablement and pins are device-local.
+
+### How the reader classifies stories
+
+The local rules use headlines and RSS excerpts. A grouped story can inherit
+another publisher's excerpt, so the Tech section uses only its headline.
+Clear tutorials and player news stay local. For uncertain cases the public
+publisher can use cached Qwen decisions. The optional `story_type_source`
+field identifies `rules` or `model` when a story type is present.
+
+Each refresh can send at most three batches of eight for classification.
+Stories from the past 36 hours come first, especially those with missing Tech
+sections or conflicting headline and excerpt signals. Spare space in the last
+batch can cover harder stories up to seven days old. No extra request starts
+for older items. Duplicate checks can use one separate request. A failed or
+uncertain decision leaves the local classification in place.
+
+Both tasks share a conservative estimate of 8,000 neurons per UTC day in
+`.mobile-cache/ai-usage.json`. It reserves the full output limit and estimates
+input tokens from UTF-8 length before each attempt. This is a local safeguard.
+Losing the Actions cache can reset the estimate, and usage by other projects
+is invisible to it. Check [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+before changing the model or limits.
+
+### Building locally
 
 To build the same deployment locally from the current feed cache:
 

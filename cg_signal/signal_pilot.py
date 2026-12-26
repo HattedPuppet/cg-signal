@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from .dedupe import same_story
+from .story_types import RESEARCH, TOOLS, TUTORIALS
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 MODEL = "@cf/baai/bge-m3"
@@ -16,9 +17,6 @@ VECTOR_SIZE = 1024
 MAX_VECTOR_FILE = 2_000_000
 
 BUSINESS = "Business & Careers"
-RESEARCH = "Research & Techniques"
-TUTORIALS = "Tutorials & Breakdowns"
-TOOLS = "Tools & Updates"
 NEWS = "Game & Animation News"
 UNKNOWN = "Needs review"
 
