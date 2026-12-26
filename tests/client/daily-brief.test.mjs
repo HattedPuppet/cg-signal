@@ -60,12 +60,22 @@ test("an offline comparison names two different jobs, without treating a publish
   const b = story("b", { title: "Shape Kit | NURBS for Blender", source_id: "second" });
   const read = (rows, options = {}) => dailyBrief(rows, { now, ...options }).theme;
   assert.deepEqual(read([a, b]).articles, [a, b]);
-  assert.equal(read([a, b]).text, "Working in Blender — Ocean Kit for water rendering, Shape Kit for NURBS modeling.");
+  assert.equal(read([a, b]).text, "Working in Blender — water rendering (Ocean Kit) and NURBS modeling (Shape Kit).");
   assert.equal(read([a, b], { muted: new Set([b.source_id]) }), null);
   assert.equal(read([a, { ...b, title: "Blender rendering" }]), null);
   assert.equal(read([a, { ...b, title: "PublisherがUE向けプラグイン「UV」を公開。Blenderでアニメーション制作" }]), null);
   assert.equal(read([a, { ...b, title: "Shape Kit | Water rendering in Blender" }]), null);
   assert.equal(read([a, { ...b, published_at: "2024-12-20T19:00:00Z" }]), null);
+});
+
+test("offline topics must not present an explicitly denied capability as a feature", () => {
+  const a = story("a", { title: "「Mocap Pro」をアップデート", summary: "動物の動画から3Dモーションを復元します。" });
+  const b = story("b", { title: "「Mesh Kit」新版", summary: "カメラ映像から3Dメッシュを生成できます。" });
+  assert.deepEqual(dailyBrief([a, b], { now }).theme.articles, [a, b]);
+  for (const summary of ["このツールは動物の動画から3Dモーションを復元できません。",
+    "It cannot reconstruct animal 3D motion from video.", "3D motion from video is not supported for quadrupeds."]) {
+    assert.equal(dailyBrief([{ ...a, summary }, b], { now }).theme, null);
+  }
 });
 
 test("a comparison needs both original passages in the current view and is never borrowed from a group", () => {

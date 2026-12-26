@@ -19,6 +19,7 @@ const impact = /収益|売上|資金|出資|デジタル化|事業譲渡|買収|
 const promotion = /(?:%|％)\s*(?:オフ|OFF)|セール(?:中|開催|情報|対象)|福袋|初売り|無料配布|キャンペーン|特典付き|black friday|\bon sale\b/iu;
 const filler = /^(?:https?:|続きを読む|Read more\b|[」』]|本[記事稿]+では|今回は|ここでは|この記事では|詳しくは|詳しく見て|左が|右が|画像は|上図|下図)|SNSでは.*声が|なんと|盛り上がり|見逃せない|お見逃しなく|ご覧ください|乞うご期待|公式映像を.*編集|詳細は.*記事|話題となって|ぜひ|learn more\b|find out more|check (?:it|them) out|shared some details/iu;
 const comparable = s => clean(s).normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
+const negated = /でき(?:な|ません)|しません|していな|ではな|未対応|非対応|不可能|取りやめ|見送り|否定|\b(?:not|cannot|never|unable|unsupported|doesn['’]t|can['’]t)\b/iu;
 
 // feeds.py stores 900 Unicode code points. At that boundary a condition
 // can be missing even if the tail looks like a complete RSS description.
@@ -194,7 +195,7 @@ function industryCoverage(stories) {
   for (const [en, ja, patterns] of coverage) {
     const labels = new Set(), articles = [];
     for (const article of stories) {
-      if (article.lane === TECH || promotion.test(article.title)) continue;
+      if (article.lane === TECH || promotion.test(article.title) || negated.test(article.title)) continue;
       const hit = patterns.find(([match]) => match.test(article.title));
       if (!hit) continue;
       labels.add(hit);
@@ -237,23 +238,26 @@ function sharedTask(stories) {
   }
   const footage = Symbol("footage");
   for (const article of stories) {
-    if (article.lane !== TECH || promotion.test(article.title)) continue;
+    if (article.lane !== TECH || promotion.test(article.title) || negated.test(article.title)) continue;
     const name = nameOf(article);
     if (!name || name.length > 24) continue;
     const summary = article.cluster_size > 1 || article.related?.length ? "" : summaryOf(article);
-    if (/(動画|映像)から.{0,40}3D|(?:from|using) (?:a |single[- ])?video/iu.test(summary)) {
-      if (/動物|四足|quadruped/iu.test(summary) && /3Dモーションを復元|骨格として取り出|3D motion/iu.test(summary)) {
+    const capture = summary.split(/(?<=[。！？])(?![』」])\s*|(?<=[.!?])\s+/u)
+      .filter(s => !negated.test(s) && /(?:動画|映像)から.{0,40}3D|(?:from|using) (?:a |single[- ])?video/iu.test(s));
+    if (capture.length) {
+      if (capture.some(s => /動物|四足|quadruped/iu.test(s) && /3Dモーションを復元|骨格として取り出|3D motion/iu.test(s))) {
         include(footage, name, article, "animal motion recovery", "動物の動きの復元");
-      } else if (/3Dメッシュを生成|generates? (?:a )?3D mesh/iu.test(summary)) {
+      } else if (capture.some(s => /3Dメッシュを生成|generates? (?:a )?3D mesh/iu.test(s))) {
         include(footage, name, article, "mesh generation", "メッシュの生成");
-      } else if (/(?:動きのある|動的な|dynamic).{0,30}4DGS/iu.test(summary)) {
+      } else if (capture.some(s => /3DGSのシーン|scene reconstruction/iu.test(s)) &&
+          /(?:動きのある|動的な|dynamic).{0,30}4DGS/iu.test(summary) && !negated.test(summary)) {
         include(footage, name, article, "dynamic scene reconstruction", "動くシーンの3D化");
-      } else if (/(?:3DGSのシーンを作|3D再構成|scene reconstruction)/iu.test(summary)) {
+      } else if (capture.some(s => /3DGSのシーンを作|3D再構成|scene reconstruction/iu.test(s))) {
         include(footage, name, article, "scene reconstruction", "シーンの3D化");
       }
     }
     const topic = jobs.find(([matcher]) => matcher.test(article.title));
-    if (!topic || !/[|｜]/u.test(article.title)) continue;
+    if (!topic || !/[|｜]/u.test(article.title) || negated.test(summary)) continue;
     for (const tool of article.software_tags || []) {
       if (tool === "AI" || tool === name || !article.title.toLowerCase().includes(tool.toLowerCase())) continue;
       include(tool, name, article, topic[1], topic[2]);
@@ -265,8 +269,8 @@ function sharedTask(stories) {
   const [key, examples] = match;
   const [a, b] = [...examples.values()];
   const intro = key === footage ? t("From video to 3D", "動画から3Dへ") : t(`Working in ${key}`, `${key}での制作`);
-  const text = t(`${intro} — ${a.name} for ${a.job}, ${b.name} for ${b.job}.`,
-    `${intro}。${a.job}には${a.name}、${b.job}には${b.name}。`);
+  const text = t(`${intro} — ${a.job} (${a.name}) and ${b.job} (${b.name}).`,
+    `${intro}。${a.job}（${a.name}）と${b.job}（${b.name}）。`);
   return { text, articles: [a.article, b.article], ai: false };
 }
 

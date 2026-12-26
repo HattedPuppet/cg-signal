@@ -74,7 +74,8 @@ def evidence_window(info: dict) -> str:
         return substance(sentence)
 
     scores = [score(i) for i in range(len(starts) - 1)]
-    best, window = (-1, 0), text[:240]
+    # An unusually long single sentence cannot be shortened safely.
+    best, window = (-1, 0), ""
     for i, start in enumerate(starts[:-1]):
         points = 0
         for j in range(i, len(scores)):
@@ -130,8 +131,15 @@ def quoted(source, evidence) -> bool:
     if not isinstance(source, dict) or set(source) != {"id", "quote"} or not evidence:
         return False
     quote = source["quote"]
-    return (isinstance(quote, str) and 8 <= len(quote) <= 100 and quote in evidence["excerpt"]
-            and normalized(quote) not in normalized(evidence["title"]))
+    if (not isinstance(quote, str) or not 8 <= len(quote) <= 100 or quote not in evidence["excerpt"]
+            or normalized(quote) in normalized(evidence["title"])):
+        return False
+    # Previous versions could submit a clipped 240-character prefix.
+    # Only keep cached passages that still fit in an intact sentence.
+    return len(evidence["excerpt"]) <= 240 or any(
+        quote in sentence and len(sentence) <= 240
+        for sentence in re.split(r"(?<=[。！？])(?![」』])\s*|(?<=[.!?])\s+(?!\d)", evidence["excerpt"])
+    )
 
 
 def supported(note: dict, evidence: list[dict]) -> bool:

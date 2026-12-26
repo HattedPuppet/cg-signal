@@ -59,6 +59,15 @@ class ReadingTipsTests(unittest.TestCase):
             self.assertFalse(brief.validated_tip({**TIP, "quote": tail}, info))
             self.assertEqual(brief.full_evidence(story(summary=tail))["excerpt"], tail)
 
+    def test_one_long_sentence_is_not_cut_at_the_model_budget_or_reused_from_cache(self):
+        for phrase, missing in [("このアプリは商用利用が可能", "なのは有料版に限られます。"),
+                                ("This app allows commercial use", " on the paid tier only.")]:
+            summary = "x" * (240 - len(phrase)) + phrase + missing
+            info = brief.full_evidence(story(summary=summary))
+            self.assertEqual(brief.evidence_window(info), "")
+            self.assertFalse(brief.candidates(release(story(summary=summary)), NOW))
+            self.assertFalse(brief.validated_tip({**TIP, "quote": phrase}, info))
+
     def test_window_finds_specific_later_evidence_without_expanding_the_request(self):
         intro = "This release includes a new demo scene for artists. " * 8
         result = "A single RTX 4090 renders the sequence at 60 fps without a cache."

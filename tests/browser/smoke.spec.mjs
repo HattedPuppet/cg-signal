@@ -896,6 +896,12 @@ test("the Japanese link, remembered language and in-place toggle keep original s
       en: "Follow the rendering workflow for a real-time scene." };
     payload.reading_tips = [tip];
     const other = payload.articles.find(row => row.id === "smoke-blender-article");
+    // Keep both sources in the same JST day, even if CI runs just after midnight.
+    const noon = Date.parse("2026-12-23T12:00:00+09:00");
+    await page.clock.setFixedTime(new Date(noon));
+    payload.generated_at = new Date(noon).toISOString();
+    article.published_at = new Date(noon - 300_000).toISOString();
+    other.published_at = new Date(noon - 360_000).toISOString();
     const comparison = {
       ja: "リアルタイム描画の手順と、制作向けの光とマテリアルの調整を比較できます。",
       en: "Compare real-time rendering with a production lighting workflow.",
