@@ -11,12 +11,12 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v34";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v34";
-import { installLanguage, t, storyCount, relativeTime } from "./language.mjs?v=20261227-v34";
-import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v34";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v34";
-import { FeedList } from "./feed-list.mjs?v=20261227-v34";
+} from "./domain.mjs?v=20261227-v35";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v35";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v35";
+import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v35";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v35";
+import { FeedList } from "./feed-list.mjs?v=20261227-v35";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -870,7 +870,7 @@ function renderFeedNotice({ offline = false } = {}) {
   const delayed = Date.now() - new Date(payload.generated_at).getTime() > FEED_STALE_AFTER_MS;
   const messages = [];
   if (privateSnapshotMode && !snapshotWindowChosen && state.timeWindow !== snapshotWindowPreference) {
-    messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
+    messages.push(expandedWindowNotice(TIME_WINDOW_LABELS[state.timeWindow]));
   }
   if (payload.pinsOnly && !privateCatalogMode) messages.push("Feed unavailable. You can still open and back up local pins.");
   else if (offline) messages.push(privateCatalogMode ? "Live refresh unavailable · showing articles already loaded in this tab" : "Live refresh unavailable · showing cached stories");
@@ -1451,7 +1451,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v34").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v35").catch(() => {}));
 }
 
 installLanguage(() => {

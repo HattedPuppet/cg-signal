@@ -1,5 +1,5 @@
-import { articleIsPublishable, articleSourceIds } from "./domain.mjs?v=20261227-v34";
-import { language, t, storyCount } from "./language.mjs?v=20261227-v34";
+import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v35";
+import { language, t, storyCount } from "./language.mjs?v=20261227-v35";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -98,16 +98,37 @@ function pattern(stories) {
   return t(`${top[0]} appears in ${top[1]} tech stories.`, `技術記事のうち${top[1]}件が${top[0]}に関連しています。`);
 }
 
+function enabledStory(row, muted, inPeriod) {
+  if (!muted.has(row.source_id)) return inPeriod(row) ? row : null;
+  // AI groups already have one row per publisher. Only older merged
+  // coverage needs a replacement link when its lead publisher is muted.
+  if (row.ai_group_lead) return null;
+  const sources = row.sources || [];
+  const enabledSection = sources.some(section => section.publisher_id === row.source_id &&
+    !muted.has(section.id) && !row.related?.some(link => link.source === section.name || link.source_id === section.id));
+  if (enabledSection && inPeriod(row)) return row;
+  for (const link of displayedCoverage(row, muted).related || []) {
+    const source_id = link.source_id || sources.find(source => source.name === link.source)?.id;
+    if (!source_id) continue;
+    // Related links have no excerpt of their own. Never reuse the lead's
+    // text or timestamp for another publisher's original.
+    const alternate = { id: row.id, lane: row.lane, source_id, source: link.source, title: link.title,
+      url: link.url, published_at: link.published_at, summary: "" };
+    if (inPeriod(alternate)) return alternate;
+  }
+  return null;
+}
+
 export function dailyBrief(articles, { period = "day", now = Date.now(), muted = new Set(), tips = [] } = {}) {
   const midnight = Math.floor((now + JST) / DAY) * DAY - JST;
   const start = period === "today" ? midnight : period === "yesterday" ? midnight - DAY : now - DAY;
   const end = period === "yesterday" ? midnight : now + 1;
-  const eligible = articles.filter(row => {
+  const inPeriod = row => {
     const published = Date.parse(row.published_at);
-    if (!(published >= start && published < end) || row.catalog_saved_only || !articleIsPublishable(row, now)) return false;
-    if (muted.has(row.source_id) && ![...articleSourceIds(row)].some(id => !muted.has(id))) return false;
-    return true;
-  });
+    return published >= start && published < end && articleIsPublishable(row, now);
+  };
+  const eligible = articles.filter(row => !row.catalog_saved_only)
+    .map(row => enabledStory(row, muted, inPeriod)).filter(Boolean);
   const ids = new Set(eligible.map(row => row.id));
   const seen = new Set();
   const stories = eligible.filter(row => {

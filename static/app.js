@@ -20,7 +20,7 @@ import {
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
-import { installLanguage, language, t, storyCount, relativeTime } from "./language.mjs?v=20261227-v34";
+import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v35";
 import { installDailyBrief } from "./daily-brief.mjs";
 
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";
@@ -1042,7 +1042,7 @@ function showWarnings(payload) {
     .map((item) => String(item).split(":", 1)[0].trim())
     .filter(Boolean))];
   const messages = [];
-  if (widerWindow) messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
+  if (widerWindow) messages.push(expandedWindowNotice(TIME_WINDOW_LABELS[state.timeWindow]));
   if (olderSnapshot) messages.push("This snapshot is older than 90 minutes. Checking does not run the RSS collector.");
   if (payload.stale) messages.push("Live refresh unavailable · showing cached stories");
   else if (warnings.length) messages.push(t(`${names.length || "Some"} sources unavailable · showing cached stories`, `配信元${names.length || "一部"}件を取得できないため、保存済みの記事を表示しています。`));
