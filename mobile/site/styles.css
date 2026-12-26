@@ -731,8 +731,8 @@ button { color: inherit; }
 
 .empty-state > span { color: var(--orange); font-size: 38px; }
 .empty-state h2 { margin: 9px 0 4px; font-family: var(--font-display); font-size: 26px; font-weight: 400; }
-.empty-state p { margin: 0; color: var(--muted); font-size: 10px; }
-.empty-state button { margin-top: 17px; padding: 9px 13px; border: 0; border-radius: 9px; background: var(--ink); color: var(--paper); font-size: 9px; font-weight: 800; }
+.empty-state p { margin: 0; color: var(--muted); font-size: 13px; }
+.empty-state button { min-height: 44px; margin-top: 17px; padding: 9px 13px; border: 0; border-radius: 9px; background: var(--ink); color: var(--paper); font-size: 13px; font-weight: 750; }
 
 .mobile-boundary {
   display: flex;

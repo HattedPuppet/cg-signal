@@ -381,6 +381,10 @@ test("one-tap mobile sections, technical filters and remembered start lane work 
     await freshTab.close();
     await page.locator('[data-lane="All"]').click();
     await expect(cards).toHaveCount(5);
+    await page.locator('[data-view="pinned"]').click();
+    await expect(page.locator("#empty-state")).toContainText("Tap the star");
+    await page.getByRole("button", { name: "Browse latest" }).click();
+    await expect(cards).toHaveCount(5);
     await expectCleanBrowser(guards);
   } finally {
     await context.close();

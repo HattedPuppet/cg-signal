@@ -563,10 +563,16 @@ function render(options = {}) {
   }
   const allSourcesDisabled = Boolean(displaySources().length)
     && displaySources().every((source) => state.disabledSources.has(source.id));
-  elements.empty.querySelector("h2").textContent = allSourcesDisabled ? "All mobile sources are disabled" : "No matching signal";
-  elements.empty.querySelector("p").textContent = allSourcesDisabled ? "Enable at least one source to rebuild this phone’s feed." : "Try a broader search or clear your filters.";
-  elements.clearFilters.textContent = allSourcesDisabled ? "Enable all sources" : "Clear filters";
-  elements.clearFilters.dataset.action = allSourcesDisabled ? "enable-sources" : "reset-filters";
+  if (allSourcesDisabled) {
+    showEmptyState("All mobile sources are disabled", "Enable at least one source to rebuild this phone’s feed.", "Enable all sources", "enable-sources");
+  } else if (state.view === "pinned" && !view.pinnedCount) {
+    const hint = state.pinned.size
+      ? "Some pins may be unavailable or from hidden sources."
+      : "Tap the star on a story to keep it here.";
+    showEmptyState("No pins to show", hint, "Browse latest", "latest");
+  } else {
+    showEmptyState("No matching signal", "Try a broader search or clear your filters.", "Clear filters", "reset-filters");
+  }
   elements.storyList.setAttribute("aria-busy", "false");
   elements.clearSearchButtons.forEach((button) => { button.hidden = !state.search.trim(); });
   document.querySelectorAll("[data-view]").forEach((button) => {
@@ -586,6 +592,13 @@ function render(options = {}) {
     button.setAttribute("aria-pressed", String(active));
   });
   saveReadingSession();
+}
+
+function showEmptyState(title, hint, label, action) {
+  elements.empty.querySelector("h2").textContent = title;
+  elements.empty.querySelector("p").textContent = hint;
+  elements.clearFilters.textContent = label;
+  elements.clearFilters.dataset.action = action;
 }
 
 function updateConnection(online, cached = false, checking = false) {
@@ -1116,6 +1129,10 @@ document.querySelector("#enable-all-sources").addEventListener("click", () => {
 });
 
 elements.clearFilters.addEventListener("click", () => {
+  if (elements.clearFilters.dataset.action === "latest") {
+    document.querySelector('[data-view="latest"]').click();
+    return;
+  }
   if (elements.clearFilters.dataset.action === "enable-sources") {
     state.disabledSources.clear();
     persistDisabledSources();
