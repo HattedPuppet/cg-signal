@@ -57,6 +57,36 @@ The pinned project CLI also supports `--body "@$request"` if a large request is 
 
 On a second hand-labeled sample, the headline rules matched 3/8 same-event pairs and wrongly matched 3/12 known different-event pairs. Qwen got all 20 determinate pairs right, but called one of the two ambiguous pairs a match and the other different; **it did not abstain on either**. The category rubric agreed with 8/30 human labels; Qwen agreed with 25/30 and assigned a category to all four roundup/ambiguous items labeled **Needs review**. The seven Qwen requests used about 526 neurons. This sample is small and includes repeated game franchises, so it cannot establish general precision or recall. Keep all Qwen decisions advisory; don't auto-merge or replace the live filters from this evidence.
 
+## Public reader audit, 26 December 2026
+
+The 14:38 UTC public snapshot contained 1,500 English and Japanese stories.
+An assistant reviewed headlines with the published labels hidden, consulting
+short excerpts for unclear cases and omitting grouped excerpts. The primary
+subject sets the lane. For example, a game demo belongs in Industry, a
+rendering tutorial in Tech, and a studio acquisition in Business.
+Eighteen stories were too ambiguous to score.
+
+The replay applied revision 5 to the same stories, reusing the model decisions
+available in that snapshot with inference disabled. The reader's own filters
+counted the results. The reference labels are editorial judgments from one
+reviewer. Some articles with mixed angles could reasonably fit another lane.
+
+| Measure | Published revision 4 | Revision 5 replay |
+| --- | ---: | ---: |
+| Lane agreement | 1,298 / 1,482 | 1,409 / 1,482 |
+| Tech precision | 322 / 377 | 367 / 386 |
+| Tech recall | 322 / 395 | 367 / 395 |
+| Industry precision | 917 / 1,013 | 957 / 1,002 |
+| Industry recall | 917 / 981 | 957 / 981 |
+| Business recall | 59 / 106 | 85 / 106 |
+| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 13 / 388 |
+
+The first rule changes were developed on the newest 1,000 stories. On the
+500 older stories, agreement went from 425 to 442 of 495 clear cases before
+any follow-up fixes. The full replay above includes fixes informed by those
+errors. Measure future accuracy on a fresh, separately labeled release.
+Keep public excerpts and raw model responses out of Git.
+
 ## Local review queue for a public release
 
 The unlabeled review queue does not ask for ground truth before creating candidates. It samples up to 360 recent public cards, audits a subset of already-grouped stories, looks for separate cards sharing uncommon headline terms within five days, and samples up to 16 cards across sources for category review. Candidate discovery is deliberately limited: it will miss some matches, particularly across languages without shared names or terms. If a card is already clustered, its combined excerpt is omitted from model input. The queue is not sent to the hosted readers, GitHub workflow, or database.

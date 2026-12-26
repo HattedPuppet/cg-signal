@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import http.client
 import json
@@ -13,8 +13,10 @@ import shutil
 from time import monotonic
 import unicodedata
 
+from cg_signal.classification import classify_lane, is_player_headline
 from cg_signal.qwen_shadow import MODEL, unique_object
 from cg_signal.signal_pilot import BUSINESS, NEWS, RESEARCH, TOOLS, TUTORIALS, UNKNOWN
+from cg_signal.story_types import explicit_tech_angle, headline_text
 
 STORY_LANES = {TOOLS: "Tech & Development", TUTORIALS: "Tech & Development", RESEARCH: "Tech & Development",
                NEWS: "Industry", BUSINESS: "Business"}
@@ -33,6 +35,14 @@ PROMPT = (
 MAX_REQUESTS = 3
 BATCH_SIZE = 8
 RECENT_HOURS = 36
+BACKFILL_DAYS = 7
+MAX_OUTPUT_TOKENS = 650
+# Project-side estimate, shared by classification and grouping. Not an
+# account-wide balance. Rates for @cf/qwen/qwen3.8-27b, December 2026:
+# https://developers.cloudflare.com/workers-ai/platform/pricing/
+DAILY_NEURONS = 8_000
+INPUT_PER_MILLION = 40_909
+OUTPUT_PER_MILLION = 290_909
 MAX_FILE = 16_000_000
 MAX_REPLY = 128_000
 MAX_CACHE = 2500
@@ -65,7 +75,7 @@ def cache_key(data: dict) -> str:
 
 def request_body(items: dict, *, prompt: str = PROMPT) -> bytes:
     body = {"messages": [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
-            "temperature": 0, "max_tokens": 650, "reasoning_effort": "low",
+            "temperature": 0, "max_tokens": MAX_OUTPUT_TOKENS, "reasoning_effort": "low",
             "chat_template_kwargs": {"enable_thinking": False}, "response_format": {"type": "json_object"}}
     return json.dumps(body, ensure_ascii=True).encode("ascii")
 
@@ -126,13 +136,47 @@ def parse_date(value):
         return None
 
 
-def classify(feed: dict, cache: dict, run) -> dict:
-    """Preserve order and identity; classify only recent misses within a small budget."""
+_MIXED_SUBJECTS = re.compile(
+    r"\b(?:how|behind|artists?|developers?|director|team|animation|animators?|studio|design(?:er)?|"
+    r"3d|vfx|making|inside|industry|software|graphics|interview|research|jobs?|ai)\b"
+    r"|開発|制作|技術|デザイン|設計|インタビュー|作り|訊|アニメーション|表現|ツール|ソフト|企業"
+    r"|3d|生成ai|aiモデル|エンジン|調査|市場|業界|資料|ガイド|イラスト|事例|配布|公開|[a-z]\s*v?\d+\.\d+"
+)
+
+
+def review_priority(row: dict, data: dict) -> int | None:
+    """Lower numbers go first. Keep clear tutorials and consumer news local."""
+    title = headline_text(data["title"])
+    lane = row["lane"]
+    if lane == "Tech & Development" and not row.get("story_type"):
+        return 0
+    if data["excerpt"] and classify_lane(title, "", row.get("source_id", "")) != lane:
+        return 0
+    if lane == "Industry":
+        if re.search(r"開発|実装方法|技術|制作工程|解説|裏側|制作手法|making|behind|breakdown|workflow|how to", title):
+            return 1
+        if is_player_headline(title):
+            return None
+        if row.get("software_tags") or _MIXED_SUBJECTS.search(title):
+            return 1
+        if re.search(r"セール|オフ|還元|無料配信|グッズ|マンガ|発売|配信|開催|抽選", title):
+            return None
+        return 2
+    angle = explicit_tech_angle(title)
+    if lane == "Tech & Development" and angle == TUTORIALS and row.get("story_type") == TUTORIALS:
+        return None
+    return 1 if lane == "Business" or not angle else 2
+
+
+def review_queue(feed: dict, cache: dict) -> tuple[dict[int, str], list[tuple[str, dict]]]:
+    """Reuse decisions and fill the final batch with older uncertain stories."""
     reference = parse_date(feed.get("generated_at"))
     if not reference or not isinstance(feed.get("articles"), list) or len(feed["articles"]) > MAX_ARTICLES:
         raise ValueError("Expected a bounded public release")
     cutoff = reference - timedelta(hours=RECENT_HOURS)
-    pending, keys = {}, {}
+    oldest = reference - timedelta(days=BACKFILL_DAYS)
+    keys, seen = {}, set()
+    recent, older = [], []
     for index, row in enumerate(feed["articles"]):
         if not isinstance(row, dict) or row.get("lane") not in CONTEXT_GROUP:
             raise ValueError("Invalid public article")
@@ -140,12 +184,29 @@ def classify(feed: dict, cache: dict, run) -> dict:
         if not data["title"]:
             continue
         key = cache_key(data)
-        keys[index] = key
         published = parse_date(row.get("published_at"))
-        if (key not in cache and key not in pending and len(pending) < MAX_REQUESTS * BATCH_SIZE
-                and published and cutoff <= published <= reference):
-            pending[key] = data
-    queued = list(pending.items())
+        if key not in cache and (not published or not oldest <= published <= reference):
+            continue
+        priority = review_priority(row, data)
+        if priority is None:
+            continue
+        keys[index] = key
+        if key in cache or key in seen:
+            continue
+        seen.add(key)
+        if published >= cutoff:
+            recent.append((priority, index, key, data))
+        elif priority <= 1:
+            older.append((priority, index, key, data))
+    chosen = sorted(recent)[:MAX_REQUESTS * BATCH_SIZE]
+    spare = (-len(chosen)) % BATCH_SIZE
+    chosen.extend(sorted(older)[:spare])
+    return keys, [(key, data) for _, _, key, data in chosen]
+
+
+def classify(feed: dict, cache: dict, run) -> dict:
+    """Classify uncached stories in priority order and project back in publication order."""
+    keys, queued = review_queue(feed, cache)
     deadline = monotonic() + 55
     for start in range(0, len(queued), BATCH_SIZE):
         remaining = deadline - monotonic()
@@ -172,7 +233,8 @@ def classify(feed: dict, cache: dict, run) -> dict:
         group = row.get("software_group", "")
         if group in CONTEXT_GROUP.values() and group != CONTEXT_GROUP[lane]:
             group = CONTEXT_GROUP[lane]
-        enriched.append({**row, "lane": lane, "software_group": group, "story_type": label})
+        enriched.append({**row, "lane": lane, "software_group": group, "story_type": label,
+                         "story_type_source": "model"})
     return {**feed, "articles": enriched}
 
 
@@ -202,6 +264,31 @@ def write_cache(path: Path, cache: dict) -> None:
     staged.replace(path)
 
 
+def reserve_neurons(path: Path, items: dict, *, prompt: str = PROMPT) -> None:
+    """Reserve before each attempt, including timeouts. Never store article text here."""
+    day = datetime.now(timezone.utc).date().isoformat()
+    try:
+        record = read_json(path, 1024)
+    except FileNotFoundError:
+        record = {"day": day, "reserved": 0}
+    if (not isinstance(record, dict) or not isinstance(record.get("day"), str)
+            or type(record.get("reserved")) is not int or record["reserved"] < 0):
+        raise ValueError("Invalid AI usage cache")
+    if date.fromisoformat(record["day"]).isoformat() != record["day"] or record["day"] > day:
+        raise ValueError("Invalid AI usage date")
+    used = record["reserved"] if record["day"] == day else 0
+    # Allow one input token per UTF-8 byte plus room for the chat template,
+    # and the full response limit. Ignore discounts and unused output tokens.
+    messages = json.loads(request_body(items, prompt=prompt))["messages"]
+    inputs = 512 + sum(len(m["content"].encode("utf-8")) for m in messages)
+    estimate = (inputs * INPUT_PER_MILLION + MAX_OUTPUT_TOKENS * OUTPUT_PER_MILLION + 999_999) // 1_000_000
+    if used + estimate > DAILY_NEURONS:
+        print("Skipping model request at the daily project limit. Keeping cache and local rules.")
+        raise ValueError("Daily estimate exhausted")
+    write_cache(path, {"day": day, "reserved": used + estimate})
+    print(f"Workers AI reserved estimate for {day} UTC is {used + estimate}/{DAILY_NEURONS} neurons.")
+
+
 def create_release(source: Path, target: Path, feed: dict) -> None:
     # Preserve the existing lookup records byte for byte. Rebuilding them with longer
     # lane labels could push near-limit records over the bookmark API size limit.
@@ -225,8 +312,9 @@ def main() -> None:
         if args.output.resolve().is_relative_to(args.source.resolve()):
             raise ValueError("Publish copy must be separate from the baseline")
         baseline = read_json(args.source / "feed.json", MAX_FILE)
-        def run(items, **options):
-            return infer(account, token, items, **options)
+        def run(items, *, timeout, prompt=PROMPT):
+            reserve_neurons(args.cache.with_name("ai-usage.json"), items, prompt=prompt)
+            return infer(account, token, items, timeout=timeout, prompt=prompt)
         enriched = baseline
         if args.duplicate_cache:
             from mobile.ai_duplicates import group
@@ -253,7 +341,7 @@ def main() -> None:
                 updates = {key: value for key, value in row.items() if key not in base or base[key] != value}
                 rows.append({**labeled, **updates} if updates else labeled)
             enriched = {**enriched, "articles": rows, "ai_grouped_count": pairs}
-        n = sum("story_type" in row for row in enriched["articles"])
+        n = sum(row.get("story_type_source") == "model" for row in enriched["articles"])
         if not n and not pairs:
             parser.exit(2, "No validated AI categories or groups; use the baseline release.\n")
         create_release(args.source, args.output, enriched)

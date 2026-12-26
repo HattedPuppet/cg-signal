@@ -18,6 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from cg_signal.article_policy import article_is_publishable  # noqa: E402
+from cg_signal.classification import apply_article_classification  # noqa: E402
+from cg_signal.story_types import tech_story_type  # noqa: E402
 from mobile.catalog_records import write_catalog_records  # noqa: E402
 from cg_signal.thumbnails import (  # noqa: E402
     canonical_thumbnail_reference,
@@ -203,7 +205,7 @@ def sanitize_article(value: Any) -> dict[str, Any]:
         if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
             raw = default
         numeric[field] = raw
-    return {
+    article = {
         "id": required["id"],
         "title": required["title"],
         "url": url,
@@ -224,6 +226,14 @@ def sanitize_article(value: Any) -> dict[str, Any]:
         "related": related[:MAX_RELATED],
         "sources": sources[:MAX_RELATED],
     }
+    # Derive sections from public evidence, never a cached label. Software
+    # tags suppress desktop topic tags, but should not hide mobile tutorials.
+    if article["lane"] == "Tech & Development":
+        clustered = article["related"] or article["cluster_size"] > 1
+        label = tech_story_type(article["title"], "" if clustered else article["summary"])
+        if label:
+            article.update(story_type=label, story_type_source="rules")
+    return article
 
 
 def sanitize_feed(payload: Any, *, now: datetime | None = None) -> dict[str, Any]:
@@ -369,7 +379,11 @@ def merge_feed_history(
         return current
     if previous["feed_schema_version"] != current["feed_schema_version"]:
         return current
-    if previous["classification_revision"] != current["classification_revision"]:
+    # Revision 4 has the same public evidence and ID format. Refresh its
+    # derived labels instead of losing the rolling history at the v5 rollout.
+    revisions = previous["classification_revision"], current["classification_revision"]
+    refresh_labels = revisions == (4, 5)
+    if revisions[0] != revisions[1] and not refresh_labels:
         return current
 
     reference_time = now or parsed_datetime(current.get("generated_at")) or datetime.now(timezone.utc)
@@ -391,6 +405,9 @@ def merge_feed_history(
             continue
         if article["id"] in seen_ids or (urls and urls.intersection(seen_urls)):
             continue
+        if refresh_labels:
+            article["source_count"] = safe_count(article["source_count"], default=1)
+            article = sanitize_article(apply_article_classification(article))
         merged_articles.append(article)
         carried_ids.add(article["id"])
         seen_ids.add(article["id"])

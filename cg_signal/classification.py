@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .story_types import TOOLS, explicit_tech_angle, headline_text
+
 
 ASCII_STOPWORDS = {
     "about", "after", "also", "and", "are", "asset", "assets", "available",
@@ -28,19 +30,48 @@ def classify_topic(title: str, summary: str) -> str:
 
 
 BUSINESS_TERMS = (
-    "acquisition", "acquire", "acquires", "acquired", "bankruptcy", "bankrupt", "ceo", "cfo",
-    "coo", "copyright", "earnings", "executive", "executives",
-    "funding", "hiring", "insolvency", "investment", "investor", "job cuts", "job picks", "jobs",
-    "layoff", "layoffs", "legal action", "lawsuit", "liquidation", "merger", "m&a",
+    "acquisition", "acquire", "acquires", "acquired", "bankruptcy", "bankrupt",
+    "copyright", "earnings", "funding", "hiring", "insolvency", "investment", "investor",
+    "job cuts", "job picks", "jobs", "layoff", "layoffs", "lays off", "laid off",
+    "legal action", "lawsuit", "liquidation", "merger", "m&a",
     "market cap", "profit", "revenue", "restructuring", "retirement", "share price",
     "shareholder", "stock", "stocks", "studio closes", "studio closure", "studio closures",
     "company closes", "company closure", "company closures", "closes studio", "closes its studio",
-    "shutdown", "shuts down",
+    "shutdown", "shuts down", "departing the company", "fundraising", "unionizes",
     "steps down", "workforce", "workforce reduction", "union", "company policy", "regulation",
-    "regulatory", "compliance", "terms of service", "事業", "企業", "労働", "合併",
-    "売上", "投資", "採用", "株主", "株価", "決算", "利益", "社長", "経営",
-    "著作権", "解雇", "訴訟", "買収", "資金", "資金調達", "閉鎖", "倒産", "退任",
-    "引退", "人員削減", "法的措置", "規制", "方針", "利用規約", "破産",
+    "regulatory", "compliance", "terms of service", "労働", "合併", "売上", "投資", "株主", "株価",
+    "決算", "利益", "解雇", "訴訟", "買収", "資金調達", "閉鎖", "倒産", "退任",
+    "人員削減", "法的措置", "破産", "求人", "資本提携", "ゲーム市場", "ゲーム産業レポート",
+    "子会社化", "傘下入り", "従業員数", "業績", "事業を開始", "支社設立", "支社を設立",
+    "二次利用ガイドライン", "二次創作ガイドライン", "クラウドファンディング", "クラファン",
+)
+
+# A CEO quoted in an excerpt or a company adopting a renderer (採用) is not,
+# on its own, a corporate event. Strong evidence such as layoffs still wins.
+_BUSINESS_TITLE_ONLY = (
+    "ceo", "cfo", "coo", "executive", "executives", "社長", "事業", "経営", "資金", "方針",
+    "利用規約", "引退", "著作権", "販売本数", "copies sold", "creator economy", "studio budget",
+)
+_BUSINESS_HEADLINE = re.compile(
+    r"採用(?:情報|活動|募集|説明会|強化)|(?:人材|社員|スタッフ|エンジニア)を?採用"
+    r"|経営(?:者|陣|難|戦略|統合|破綻)|(?:事業|業務)(?:展開|戦略|譲渡|撤退|提携)"
+    r"|審査基準を改定|削除要請|商標(?:問題|登録|争い|権)|(?<!新)規制|個人情報.{0,12}流出"
+    r"|著作権(?:侵害|を?譲渡|を?巡る)|ライセンス(?:契約|上限)|規約更新|行動規範"
+    r"|仕事(?:につながる|を依頼)|パブリッシャーの撤退|販売本数.{0,18}(?:達成|突破)"
+    r"|\b(?:tightens? rules|eshop guidelines|tax credit|join to form|box office|eula)\b"
+    r"|\b(?:studio|developer|publisher|company)\b.{0,50}\bshutting down\b"
+)
+_PLAYER_HEADLINE = re.compile(
+    r"(?<![a-z0-9])(?:dlc|gacha|season pass|battle pass|gameplay trailer|simulation game|"
+    r"t-?shirts?|shortlists?|nominations?)(?![a-z0-9])"
+    r"|移植(?:作|版)|経営(?:シム|ゲーム|シミュレーション|ローグ|パート)|シミュレーション(?:ゲーム|rpg)"
+    r"|体験版|ガチャ|ゲーム内(?:イベント|課金|価格)|trpg(?:セッション)?ツール"
+    r"|新作ゲーム|(?:steam|switch|ps[45]|ゲーム(?!制作|開発|エンジン|ツクール)|『|シム).{0,90}"
+    r"(?:発売|アプデ|配信|早期アクセス|セール|正式リリース)"
+    r"|(?:ゲーム|作品|映像|ノベル)コンテスト|(?:大会|イベント).{0,30}開催決定"
+    r"|(?:ゲーム|シム)『|コラボ.{0,30}開催|(?:新作|番組|映画|ゲーム|』)の?トレーラー"
+    r"|\b(?:new episode|oscar-qualified|in this .{0,45}(?:roguelike|platformer|adventure))\b"
+    r"|\b(?:game|rpg|mmorpg) (?:launches|launch|update|trailer|patch|demo|contest)\b"
 )
 
 # Product/player-facing game news belongs in the Industry lane.  Keep these
@@ -139,7 +170,7 @@ TECHNICAL_RESOURCE_TERMS = (
 TECHNICAL_PRODUCT_TERMS = (
     "blender", "fab", "gamemaker", "godot", "houdini", "maya", "nuke",
     "spine 2d", "substance 3d", "substance designer", "substance painter",
-    "unity engine", "unreal", "unreal engine", "zbrush",
+    "unity", "unreal", "unreal engine", "zbrush", "uefn", "clip studio paint",
 )
 
 # Consumer-facing game announcements frequently contain words such as
@@ -318,12 +349,35 @@ PROMOTIONAL_TERMS = (
 )
 
 
+def is_player_headline(headline: str) -> bool:
+    """Look for explicit consumer news in a normalized title."""
+    return bool(_PLAYER_HEADLINE.search(headline))
+
+
 def classify_lane(title: str, summary: str, source_id: str) -> str:
-    value = f"{title} {summary}".lower()
+    headline = headline_text(title)
+    value = f"{headline} {summary.lower()}"
+    # Prefer the subject of the headline to incidental terms in a description.
+    # In particular a simulation game is distinct from a simulation tutorial.
+    if _BUSINESS_HEADLINE.search(headline) or any(contains_term(value, term) for term in BUSINESS_TERMS):
+        return "Business"
+    angle = explicit_tech_angle(headline)
+    if angle and angle != TOOLS:
+        return "Tech & Development"
+    if is_player_headline(headline):
+        return "Industry"
+    if any(contains_term(headline, term) for term in _BUSINESS_TITLE_ONLY):
+        return "Business"
+    if angle == TOOLS:
+        return "Tech & Development"
+
+    # Simulation can describe the game's genre in the synopsis.
+    if "ゲーム" in headline and ("シミュレーションバトル" in value or "シミュレーションゲーム" in value):
+        return "Industry"
+
     # Use boundary-aware matching so terms such as ``tool`` do not match an
     # unrelated word fragment. Source identity never manufactures a lane
     # classification without affirmative evidence in the article itself.
-    business_matches = [term for term in BUSINESS_TERMS if contains_term(value, term)]
     industry_matches = [
         term for term in INDUSTRY_TERMS
         if term not in GENERIC_INDUSTRY_TERMS and contains_term(value, term)
@@ -340,12 +394,6 @@ def classify_lane(title: str, summary: str, source_id: str) -> str:
     has_technical_signal = bool(technical_detail_matches or technical_product_matches)
     has_game_context = any(contains_term(value, term) for term in GAME_CONTEXT_TERMS)
     has_consumer_event = any(contains_term(value, term) for term in CONSUMER_EVENT_TERMS)
-
-    # Affirmative corporate events (earnings, M&A, workforce, legal, etc.) stay
-    # Business even when a headline also mentions a technical team or pipeline.
-    # Generic words such as ``company`` or ``industry`` are intentionally absent.
-    if business_matches:
-        return "Business"
 
     # Technical explainers remain technical when they merely mention a company,
     # publisher, or product event without reporting a corporate event.

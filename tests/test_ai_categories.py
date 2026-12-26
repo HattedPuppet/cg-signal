@@ -29,6 +29,92 @@ def response(decisions):
 
 
 class AiCategoriesTests(unittest.TestCase):
+    def test_unclear_headlines_get_the_first_requests_without_reordering_the_feed(self):
+        simple = [story(i, title=f"A new fantasy world {i}", summary="Watch the new gameplay trailer")
+                  for i in range(26)]
+        missing = story(27, title="An evening with Blender artists", lane="Tech & Development")
+        mixed = story(28, title="An animator discusses her production team", summary="New interview")
+        conflict = story(29, title="A new project", lane="Business", summary="The studio is hiring")
+        original = feed(*simple, missing, mixed, conflict)
+        requests = []
+        def run(items, **_):
+            requests.extend(data["title"] for data in items.values())
+            return response({k: {"type": ai.NEWS, "quote": data["title"]} for k, data in items.items()})
+        result = ai.classify(original, {}, run)
+        self.assertEqual(requests[:3], [missing["title"], conflict["title"], mixed["title"]])
+        self.assertEqual(len(requests), 24)
+        self.assertEqual([a["id"] for a in result["articles"]], [a["id"] for a in original["articles"]])
+        self.assertNotIn("story_type", result["articles"][25])
+
+    def test_clear_consumer_and_tutorial_stories_stay_local_even_with_a_conflicting_cache(self):
+        def offline(*args, **kwargs):
+            self.fail("Unambiguous headlines should not consume a model slot")
+        rows = [story(1, title="『海』DLCが本日配信", summary="3Dモデルも追加"),
+                story(2, title="Blender shader tutorial", lane="Tech & Development",
+                      story_type=ai.TUTORIALS, story_type_source="rules"),
+                story(3, title="人気マンガのKindleセール", summary="全巻半額")]
+        conflicting = {ai.cache_key(ai.evidence_for(row)): ai.BUSINESS for row in rows}
+        self.assertEqual(ai.classify(feed(*rows), conflicting, offline), feed(*rows))
+        self.assertEqual(ai.classify(feed(*rows), {}, offline), feed(*rows))
+
+    def test_backfill_uses_only_existing_batch_space_for_uncached_uncertain_stories(self):
+        old = (NOW - timedelta(days=3)).isoformat()
+        stale = story(40, published_at=(NOW - timedelta(days=8)).isoformat())
+        future = story(41, published_at=(NOW + timedelta(hours=1)).isoformat())
+        older = [story(i, published_at=old) for i in range(10, 20)]
+        easy = story(42, title="Game trailer arrives", published_at=old)
+        cache = {ai.cache_key(ai.evidence_for(older[0])): ai.UNKNOWN}
+        recent = [story(i) for i in range(8)]
+        def queued(count):
+            articles = feed(*recent[:count], easy, future, stale, older[0], older[1], *older)
+            return [item["title"] for _, item in ai.review_queue(articles, cache)[1]]
+        self.assertEqual(queued(0), [])
+        self.assertEqual(queued(8), [row["title"] for row in recent])
+        self.assertEqual(queued(6), [row["title"] for row in recent[:6] + older[1:3]])
+
+    def test_reservations_share_a_utc_limit_across_requests_and_preserve_cached_decisions(self):
+        from mobile.ai_duplicates import PROMPT as group_prompt
+        with TemporaryDirectory() as directory, patch("builtins.print"):
+            path = Path(directory) / "ai-usage.json"
+            items = {"a01": ai.evidence_for(story(1))}
+            ai.reserve_neurons(path, items, prompt=group_prompt)
+            record = json.loads(path.read_bytes())
+            self.assertEqual(set(record), {"day", "reserved"})
+            self.assertGreater(record["reserved"], 0)
+            ai.reserve_neurons(path, items)
+            self.assertGreater(json.loads(path.read_bytes())["reserved"], record["reserved"])
+            record["reserved"] = ai.DAILY_NEURONS
+            ai.write_cache(path, record)
+            hits = {ai.cache_key(items["a01"]): ai.TOOLS}
+            def limited(batch, **_):
+                ai.reserve_neurons(path, batch)
+                self.fail("A depleted estimate must stop inference")
+            result = ai.classify(feed(story(1), story(2)), hits, limited)
+            self.assertEqual(result["articles"][0]["story_type"], ai.TOOLS)
+            self.assertEqual(result["articles"][1], story(2))
+            self.assertEqual(json.loads(path.read_bytes()), record)
+            ai.write_cache(path, {**record, "day": "2000-01-01"})
+            ai.reserve_neurons(path, items)
+            self.assertLess(json.loads(path.read_bytes())["reserved"], ai.DAILY_NEURONS)
+            ai.write_cache(path, {"day": record["day"], "reserved": -1})
+            with self.assertRaises(ValueError):
+                ai.reserve_neurons(path, items)
+            ai.write_cache(path, {"day": "invalid", "reserved": ai.DAILY_NEURONS})
+            with self.assertRaises(ValueError):
+                ai.reserve_neurons(path, items)
+
+    def test_cached_model_labels_replace_rules_while_unknown_keeps_the_local_section(self):
+        def offline(*args, **kwargs):
+            self.fail("All decisions were cached")
+        original = feed(*(story(i, lane="Tech & Development", story_type=ai.TOOLS,
+                                story_type_source="rules") for i in range(2)))
+        cache = {ai.cache_key(ai.evidence_for(row)): decision for row, decision in
+                 zip(original["articles"], (ai.TUTORIALS, ai.UNKNOWN), strict=True)}
+        first, second = ai.classify(original, cache, offline)["articles"]
+        self.assertEqual((first["story_type_source"], first["story_type"]), ("model", ai.TUTORIALS))
+        self.assertEqual((second["story_type_source"], second["story_type"]), ("rules", ai.TOOLS))
+        self.assertEqual(original["articles"][0]["story_type_source"], "rules")
+
     def test_changes_only_recognized_grounded_labels_and_keeps_tools_order_and_ids(self):
         original = feed(story(1), story(2, title="Studio is hiring Blender artists", software_group="Blender",
                                        software_tags=["Blender"]), story(3), story(4))

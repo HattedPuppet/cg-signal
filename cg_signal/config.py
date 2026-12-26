@@ -9,7 +9,7 @@ from pathlib import Path
 # independently so a rule update can reclassify stored articles without making
 # otherwise-compatible clients reject the feed.
 FEED_SCHEMA_VERSION = 2
-CLASSIFICATION_REVISION = 4
+CLASSIFICATION_REVISION = 5
 SOURCE_CACHE_SCHEMA_VERSION = 2
 
 CACHE_TTL_SECONDS = 15 * 60

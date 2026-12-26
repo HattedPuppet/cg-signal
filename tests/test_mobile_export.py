@@ -19,6 +19,47 @@ SPEC.loader.exec_module(build_mobile)
 
 
 class MobileExportTests(unittest.TestCase):
+    def test_refreshes_compatible_history_without_trusting_stale_labels(self):
+        current = {**self.fixture(), "classification_version": 5}
+        previous = self.fixture()
+        row = previous["articles"][0]
+        row.update(id="old", title="Unity 7 Beta is here", summary="New rendering controls",
+                   lane="Industry", software_group="Industry context", url="https://example.com/old",
+                   published_at="2026-07-15T09:00:00+00:00", story_type="stale", story_type_source="model")
+        result = build_mobile.merge_feed_history(
+            current, previous, now=datetime(2026, 7, 16, 10, tzinfo=timezone.utc),
+        )
+        self.assertEqual(result["carried_forward_count"], 1)
+        self.assertEqual(result["classification_revision"], 5)
+        self.assertEqual([a["id"] for a in result["articles"]], ["article-1", "old"])
+        older = result["articles"][1]
+        self.assertEqual(older["lane"], "Tech & Development")
+        self.assertEqual(older["software_group"], "Unity")
+        self.assertEqual(older["topic_tags"], [])
+        self.assertEqual(older["story_type"], "Tools & Updates")
+        self.assertEqual(older["story_type_source"], "rules")
+        self.assertEqual(row["lane"], "Industry")
+
+    def test_public_tech_sections_use_headline_even_without_production_tags(self):
+        payload = self.fixture()
+        item = payload["articles"][0]
+        item.update(topic_tags=[], story_type="fake", story_type_source="model")
+        payload["articles"].extend([
+            {**item, "id": "mixed", "url": "https://example.com/mixed",
+             "title": "Blender showcase", "cluster_size": 2, "summary": "Other publisher's research paper"},
+            {**item, "id": "news", "url": "https://example.com/news",
+             "lane": "Industry", "title": "A game tutorial"},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            folder = build_mobile.build_site(Path(directory) / "site", payload)
+            rows = json.loads((folder / "feed.json").read_bytes())["articles"]
+        self.assertEqual(rows[0]["story_type"], "Tutorials & Breakdowns")
+        self.assertEqual(rows[0]["story_type_source"], "rules")
+        self.assertEqual(rows[0]["topic_tags"], [])
+        for row in rows[1:]:
+            self.assertNotIn("story_type", row)
+            self.assertNotIn("story_type_source", row)
+
     def fixture(self):
         return {
             "classification_version": 4,
