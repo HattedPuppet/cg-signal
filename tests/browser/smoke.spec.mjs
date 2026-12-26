@@ -839,6 +839,56 @@ test.describe("mobile pinned links", () => {
       .toEqual(["smoke-blender-article"]);
   });
 
+  test("interview pins survive rollover when only the section is enabled", async ({ page }) => {
+    const guards = await installBrowserGuards(page);
+    const url = fixtureUrls.mobile_url;
+    const payload = await (await page.request.get(`${url}feed.json`)).json();
+    const main = { id: "automaton", name: "AUTOMATON" };
+    const section = { id: "automaton-interviews", name: "AUTOMATON Interviews", publisher_id: main.id };
+    const legacy = { ...payload.articles[0], id: "older-interview", title: "Older interview",
+      source: main.name, source_id: main.id, url: "https://automaton-media.com/articles/interviewsjp/old",
+      summary: "", sources: undefined, related: undefined };
+    // This link came from the section feed but does not use the legacy URL pattern.
+    const fresh = { ...legacy, id: "fresh-interview", title: "Recent interview",
+      url: "https://automaton-media.com/articles/other/new", summary: "Do not store this excerpt",
+      sources: [main, { ...section, name: "Untrusted display name", extra: "discard me" }] };
+    payload.sources.push(main, section);
+    payload.articles.push(fresh);
+    await page.addInitScript(legacy => {
+      if (localStorage.getItem("cg-signal-mobile:pinned")) return;
+      localStorage.setItem("cg-signal-mobile:disabled-sources", JSON.stringify(["automaton"]));
+      localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify([legacy.id]));
+      localStorage.setItem("cg-signal-mobile:pin-links", JSON.stringify([legacy]));
+    }, legacy);
+    await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await page.goto(url);
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await page.locator('[data-pin-id="fresh-interview"]').click();
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    const links = await page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pin-links")));
+    expect(links.map(row => row.sources)).toEqual([[section], [section]]);
+    expect(links.every(row => !row.summary && !row.related && !row.image)).toBe(true);
+
+    payload.articles.pop();
+    payload.sources = payload.sources.filter(item => ![section.id, main.id].includes(item.id));
+    await page.evaluate(() => localStorage.removeItem("cg-signal-mobile:last-feed"));
+    await page.reload();
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    await page.locator('[data-view="pinned"]').click();
+    await expect(page.locator("#story-list h3")).toHaveCount(2);
+    await page.locator("#filter-drawer-handle").click();
+    await page.locator('[data-source-option="automaton-interviews"]').click();
+    for (const article of [legacy, fresh]) {
+      await expect(page.getByRole("link", { name: article.title })).toHaveAttribute("href", article.url);
+    }
+    await page.locator("#source-manage-button").click();
+    await page.locator('[data-toggle-source="automaton-interviews"]').click();
+    await expect(page.locator("#pinned-total")).toHaveText("0");
+    await page.locator('[data-toggle-source="automaton"]').click();
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    await expectCleanBrowser(guards);
+  });
+
   test("keeps old and new links after rollover without changing Latest or the ID export", async ({ page }) => {
     const guards = await installBrowserGuards(page);
     const url = fixtureUrls.mobile_url;
