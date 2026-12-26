@@ -103,8 +103,8 @@ FEEDS = (
     {
         "id": "automaton-interviews",
         "name": "AUTOMATON Interviews",
-        "site": "https://automaton-media.com/devlog/interview/",
-        "feed": "https://automaton-media.com/devlog/interview/feed/",
+        "site": "https://automaton-media.com/category/articles/interviewsjp/",
+        "feed": "https://automaton-media.com/category/articles/interviewsjp/feed/",
         "accent": "#5b6472",
         "limit": 20,
     },
