@@ -18,7 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from cg_signal.article_policy import article_is_publishable  # noqa: E402
-from cg_signal.classification import apply_article_classification  # noqa: E402
+from cg_signal.classification import apply_article_classification, classify_topics  # noqa: E402
 from cg_signal.story_types import tech_story_type  # noqa: E402
 from mobile.catalog_records import write_catalog_records  # noqa: E402
 from cg_signal.thumbnails import (  # noqa: E402
@@ -233,6 +233,11 @@ def sanitize_article(value: Any) -> dict[str, Any]:
         label = tech_story_type(article["title"], "" if clustered else article["summary"])
         if label:
             article.update(story_type=label, story_type_source="rules")
+        elif clustered and article["topic_tags"]:
+            # Older readers and cards without a story type fall back to tags.
+            # Drop tags inferred only from another publisher's excerpt.
+            supported = classify_topics(article["title"], "", article["lane"])
+            article["topic_tags"] = [tag for tag in article["topic_tags"] if tag in supported]
     return article
 
 

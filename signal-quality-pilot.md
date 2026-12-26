@@ -73,13 +73,13 @@ reviewer. Some articles with mixed angles could reasonably fit another lane.
 
 | Measure | Published revision 4 | Revision 5 replay |
 | --- | ---: | ---: |
-| Lane agreement | 1,298 / 1,482 | 1,409 / 1,482 |
-| Tech precision | 322 / 377 | 367 / 386 |
-| Tech recall | 322 / 395 | 367 / 395 |
-| Industry precision | 917 / 1,013 | 957 / 1,002 |
+| Lane agreement | 1,298 / 1,482 | 1,410 / 1,482 |
+| Tech precision | 322 / 377 | 368 / 387 |
+| Tech recall | 322 / 395 | 368 / 395 |
+| Industry precision | 917 / 1,013 | 957 / 1,001 |
 | Industry recall | 917 / 981 | 957 / 981 |
 | Business recall | 59 / 106 | 85 / 106 |
-| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 13 / 388 |
+| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 14 / 389 |
 
 The first rule changes were developed on the newest 1,000 stories. On the
 500 older stories, agreement went from 425 to 442 of 495 clear cases before

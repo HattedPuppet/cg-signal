@@ -42,6 +42,32 @@ class LaneClassificationTests(unittest.TestCase):
                 self.assertEqual(tech_story_type(title, summary), section)
         self.assertIsNone(tech_story_type("An evening with Blender artists"))
 
+    def test_engine_versions_and_quoted_titles_do_not_determine_the_subject(self):
+        for title in (
+            "『Blender 5.3』正式リリース",
+            "ゲームエンジン『Godot 5.0』正式リリース",
+            "Blender用無料アドオン『Fast Rig』を配信開始",
+            "ゲーム開発ツール『Art Kit』アップデート配信",
+            "Unity 7で開発したアドオン『Rig Kit』正式リリース",
+            "New game animation tools released",
+            "Unreal Engine 5 game development toolkit released",
+            "Unity 7 game engine gets a new patch",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "automaton"), "Tech & Development")
+                self.assertEqual(tech_story_type(title), TOOLS)
+        for title in (
+            "Unreal Engine 5 game gets a release date",
+            "Unreal Engine 5 RPG gets a new patch",
+            "Unreal Engine 5 Game Is Coming to Steam in Early Access",
+            "Co-op shooter built in Unity 7 launches next month",
+            "Unity 7-powered RPG comes to Steam",
+            "Unity 7で開発した『空の島』正式リリース",
+            "『島』大型アプデでゲームエンジンを刷新",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "Rendering powered by a new tool", "80-level"), "Industry")
+
     def test_business_evidence_can_outweigh_technical_or_player_terms(self):
         for title in ("Blender developer announces layoffs", "VFX studio is shutting down",
                       "制作会社がエンジニアの採用活動を開始", "『島』の累計販売本数が100万本を突破",

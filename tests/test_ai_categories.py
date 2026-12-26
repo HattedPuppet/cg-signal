@@ -72,6 +72,15 @@ class AiCategoriesTests(unittest.TestCase):
         self.assertEqual(queued(8), [row["title"] for row in recent])
         self.assertEqual(queued(6), [row["title"] for row in recent[:6] + older[1:3]])
 
+    def test_engine_game_news_stays_local_and_quoted_software_can_use_cached_labels(self):
+        game = story(1, title="Unreal Engine 5 RPG gets a new patch")
+        tool = story(2, title="Blender用無料アドオン『Fast Rig』を配信開始",
+                     lane="Tech & Development", story_type=ai.TOOLS, story_type_source="rules")
+        cached = {ai.cache_key(ai.evidence_for(row)): ai.TOOLS for row in (game, tool)}
+        result = ai.classify(feed(game, tool), cached, lambda *_args, **_kwargs: self.fail("Unexpected call"))
+        self.assertEqual(result["articles"][0], game)
+        self.assertEqual(result["articles"][1]["story_type_source"], "model")
+
     def test_reservations_share_a_utc_limit_across_requests_and_preserve_cached_decisions(self):
         from mobile.ai_duplicates import PROMPT as group_prompt
         with TemporaryDirectory() as directory, patch("builtins.print"):

@@ -32,7 +32,7 @@ _INSTRUCTION = re.compile(
 _TOOL = re.compile(
     r"\b(?:plug-?ins?|add-?ons?|asset packs?|toolkits?|sdk|software|tools?)\b"
     r"|アドオン|プラグイン|アセットパック|ライブラリ|ゲームエンジン|ゲーム開発フレームワーク"
-    r"|制作(?:エディタ|ツール|エンジン)|ゲーム投稿サービス|ミドルウェア|ペイントアプリ|液タブ|ツクール(?!製)"
+    r"|(?:制作|開発)(?:エディタ|ツール|エンジン)|ゲーム投稿サービス|ミドルウェア|ペイントアプリ|液タブ|ツクール(?!製)"
     r"|ai\s*(?:モデル|エージェント)|生成ai|(?:画像|動画|音声|3d)生成|エージェントスキル"
     r"|(?:chatgpt|gemini|claude|copilot).{0,24}(?:新機能|エージェント|プレビュー)"
     r"|(?:小説|コード|スクリプト).{0,16}エディタ|\b(?:animation app|3d printing|clip studio paint)\b"

@@ -66,12 +66,20 @@ _PLAYER_HEADLINE = re.compile(
     r"t-?shirts?|shortlists?|nominations?)(?![a-z0-9])"
     r"|移植(?:作|版)|経営(?:シム|ゲーム|シミュレーション|ローグ|パート)|シミュレーション(?:ゲーム|rpg)"
     r"|体験版|ガチャ|ゲーム内(?:イベント|課金|価格)|trpg(?:セッション)?ツール"
-    r"|新作ゲーム|(?:steam|switch|ps[45]|ゲーム(?!制作|開発|エンジン|ツクール)|『|シム).{0,90}"
+    r"|新作ゲーム|(?:steam|switch|ps[45]|ゲーム(?!制作|開発|エンジン|ツクール|用(?:アドオン|ツール|プラグイン))|シム).{0,90}"
     r"(?:発売|アプデ|配信|早期アクセス|セール|正式リリース)"
     r"|(?:ゲーム|作品|映像|ノベル)コンテスト|(?:大会|イベント).{0,30}開催決定"
     r"|(?:ゲーム|シム)『|コラボ.{0,30}開催|(?:新作|番組|映画|ゲーム|』)の?トレーラー"
     r"|\b(?:new episode|oscar-qualified|in this .{0,45}(?:roguelike|platformer|adventure))\b"
-    r"|\b(?:game|rpg|mmorpg) (?:launches|launch|update|trailer|patch|demo|contest)\b"
+    r"|\b(?:game|rpg|mmorpg|shooter|platformer|roguelike|indie title) "
+    r"(?:(?:gets?|has|receives?|announces?|reveals?|is|will|built|made|powered|with)\b.{0,45}?)?"
+    r"\b(?:launch(?:es|ed)?|releases?|released|updates?|trailer|patch|demo|contest|early access|out now"
+    r"|(?:coming|comes|heads) to|arrives on)\b"
+)
+# Japanese headlines quote both games and software in 『』. Check the subject
+# before the announcement, not a technology mentioned later in the headline.
+_QUOTED_RELEASE = re.compile(
+    r"『([^』]{1,70})』.{0,50}?(?:発売|アプデ|配信|早期アクセス|セール|正式リリース)"
 )
 
 # Product/player-facing game news belongs in the Industry lane.  Keep these
@@ -120,7 +128,7 @@ TECHNICAL_DETAIL_TERMS = (
     "path tracing", "global illumination", "shader", "rigging", "motion capture",
     "procedural", "simulation", "optimization", "optimisation", "profiling",
     "plugin", "add-on", "addon", "tool", "software", "asset", "assets",
-    "material", "materials",
+    "material", "materials", "deformation", "recreated in 3d", "3d recreation", "3d self-portrait",
     "asset pack", "character art", "environment art", "concept art", "portfolio",
     "3d model", "技術", "技法", "手法", "チュートリアル", "解説", "研究",
     "論文", "カンファレンス", "学会", "講演", "講義", "講座", "セミナー",
@@ -233,7 +241,7 @@ PRODUCTION_TOPIC_TERMS = (
         "Animation, rigging & mocap",
         (
             "animation", "animating", "rigging", "motion capture", "mocap",
-            "facial capture", "facial animation", "character motion", "アニメーション",
+            "facial capture", "facial animation", "character motion", "deformation", "アニメーション",
             "リギング", "モーションキャプチャ", "フェイシャル", "モーション制作",
         ),
     ),
@@ -306,6 +314,7 @@ PRODUCTION_TOPIC_TERMS = (
         (
             "character art", "environment art", "concept art", "asset pack", "showcase",
             "gallery", "portfolio", "artstation", "inspiration", "キャラクターアート",
+            "recreated in 3d", "3d recreation", "3d self-portrait",
             "背景アート", "コンセプトアート", "アセット", "作品紹介", "ショーケース",
         ),
     ),
@@ -351,7 +360,14 @@ PROMOTIONAL_TERMS = (
 
 def is_player_headline(headline: str) -> bool:
     """Look for explicit consumer news in a normalized title."""
-    return bool(_PLAYER_HEADLINE.search(headline))
+    if _PLAYER_HEADLINE.search(headline):
+        return True
+    release = _QUOTED_RELEASE.search(headline)
+    if not release or release[1].strip() in TECHNICAL_PRODUCT_TERMS:
+        return False
+    if re.search(r"(?:製|で(?:開発|制作)(?:した)?|で作った)(?:新作)?$", headline[:release.start()]):
+        return True
+    return explicit_tech_angle(headline[:release.end()]) != TOOLS
 
 
 def classify_lane(title: str, summary: str, source_id: str) -> str:

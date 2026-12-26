@@ -46,7 +46,9 @@ class MobileExportTests(unittest.TestCase):
         item.update(topic_tags=[], story_type="fake", story_type_source="model")
         payload["articles"].extend([
             {**item, "id": "mixed", "url": "https://example.com/mixed",
-             "title": "Blender showcase", "cluster_size": 2, "summary": "Other publisher's research paper"},
+             "title": "A conversation with VFX artists", "cluster_size": 2,
+             "topic_tags": ["VFX, simulation & procedural", "Research & emerging tech"],
+             "summary": "Other publisher's research paper"},
             {**item, "id": "news", "url": "https://example.com/news",
              "lane": "Industry", "title": "A game tutorial"},
         ])
@@ -56,6 +58,7 @@ class MobileExportTests(unittest.TestCase):
         self.assertEqual(rows[0]["story_type"], "Tutorials & Breakdowns")
         self.assertEqual(rows[0]["story_type_source"], "rules")
         self.assertEqual(rows[0]["topic_tags"], [])
+        self.assertEqual(rows[1]["topic_tags"], ["VFX, simulation & procedural"])
         for row in rows[1:]:
             self.assertNotIn("story_type", row)
             self.assertNotIn("story_type_source", row)
