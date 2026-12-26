@@ -37,9 +37,11 @@ self.addEventListener("fetch", (event) => {
         // this release, even when other apps share the site's Cache Storage.
         const cache = await caches.open(CACHE_NAME);
         const cached = await cache.match(event.request);
-        if (!cached && event.request.mode === "navigate" &&
-            url.pathname === new URL("./", self.location.href).pathname) {
-          return (await cache.match("./")) || Response.error();
+        if (!cached && event.request.mode === "navigate") {
+          const scope = new URL("./", self.location.href).pathname;
+          if (url.pathname === scope || url.pathname === scope + "index.html") {
+            return (await cache.match("./")) || Response.error();
+          }
         }
         if (!cached) return Response.error();
         if (!url.pathname.endsWith("/feed.json")) return cached;

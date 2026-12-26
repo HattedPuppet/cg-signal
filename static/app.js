@@ -937,7 +937,7 @@ function renderSources(sources) {
         <button class="source-button${active ? "" : " is-muted"}${muted ? " is-source-muted" : ""}" type="button" data-source-id="${escapeHtml(source.id)}" style="--source-accent:${escapeHtml(source.accent)}" aria-pressed="${active}" aria-disabled="${stateUnavailable}" ${stateUnavailable ? "disabled" : ""} title="${escapeHtml(status)}">
           <span class="source-dot"></span>
           <span>${escapeHtml(source.name)}</span>
-          ${muted ? '<em aria-hidden="true">muted</em>' : ""}
+          ${muted ? `<em aria-hidden="true">${t("muted", "非表示")}</em>` : ""}
           <strong>${cloudMode && source.archived ? source.count : counts.get(source.id) || 0}</strong>
         </button>`;
     })
@@ -1144,8 +1144,8 @@ function renderManagedSources() {
     elements.managedSourceList.innerHTML = state.managedSources.map(source => `
       <article class="managed-source"><div class="managed-source-copy">
         <strong>${escapeHtml(source.name)}</strong> <a href="${escapeHtml(safeUrl(source.site))}" target="_blank" rel="noopener noreferrer">${t("Publisher")}</a>
-        <p>${t(source.ok && !source.used_stale_cache ? "Available in snapshot" : "Unavailable at collection")} · ${escapeHtml(source.count || 0)} stories
-        ${source.last_success_at ? ` · Last success ${escapeHtml(relativeTime(source.last_success_at))}` : ""}</p>
+        <p>${t(source.ok && !source.used_stale_cache ? "Available in snapshot" : "Unavailable at collection")} · ${escapeHtml(storyCount(source.count || 0))}
+        ${source.last_success_at ? ` · ${t("Last success", "最終取得")} ${escapeHtml(relativeTime(source.last_success_at))}` : ""}</p>
       </div></article>`).join("");
     return;
   }
@@ -1157,7 +1157,7 @@ function renderManagedSources() {
         <div class="managed-source-title">
           <strong>${escapeHtml(source.name)}</strong>
           <span>${t(source.is_builtin ? "Built in" : "Custom")}</span>
-          ${source.enabled ? "" : "<em>Disabled</em>"}
+          ${source.enabled ? "" : `<em>${t("Disabled", "無効")}</em>`}
         </div>
         <a href="${escapeHtml(safeUrl(source.feed))}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.feed)}</a>
         <p data-source-test-status="${escapeHtml(source.id)}"></p>
@@ -1245,7 +1245,7 @@ async function testConfiguredSource(sourceId, button) {
     if (status) {
       status.textContent = result.ok
         ? t(`Working · ${result.count} recent ${result.count === 1 ? "item" : "items"} · ${result.duration_ms} ms`, `接続成功・新着${result.count}件・${result.duration_ms} ms`)
-        : `Could not read feed · ${result.message || "No valid articles were returned."}`;
+        : `${t("Could not read feed", "フィードを読み込めません")} · ${result.message || t("No valid articles were returned.", "有効な記事がありません。")}`;
       status.dataset.status = result.ok ? "success" : "error";
     }
   } catch (error) {
@@ -1499,7 +1499,7 @@ elements.testFeedUrl.addEventListener("click", async () => {
     setSourceFormStatus(
       result.ok
         ? t(`Feed works · ${result.count} recent ${result.count === 1 ? "item" : "items"} · ${result.duration_ms} ms.${sample}`, `接続成功・新着${result.count}件・${result.duration_ms} ms。${sample}`)
-        : `Could not read this feed. ${result.message || "No valid RSS or Atom items were found."}`,
+        : `${t("Could not read this feed.", "フィードを読み込めません。")} ${result.message || t("No valid RSS or Atom items were found.", "有効なRSSまたはAtomの項目がありません。")}`,
       result.ok ? "success" : "error",
     );
   } catch (error) {

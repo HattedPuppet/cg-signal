@@ -542,6 +542,12 @@ test("private mobile reader has the original controls and synchronizes saves wit
     await expect(page.getByRole("heading", { name: "What is worth a look" })).toBeVisible();
     const cards = page.locator(".story-card:not(.skeleton)");
     await expect(cards).toHaveCount(2);
+    await page.locator("[data-language-toggle]").click();
+    await expect(page.locator('.catalog-links [download]')).toHaveText("保存した記事を書き出す");
+    await expect(page.locator('.catalog-links [href="./catalog/saved/restore"]')).toHaveText("保存した記事を復元");
+    await expect(page.locator(".private-boundary p")).toContainText("ログインした端末間で保存記事を同期します");
+    await page.locator("[data-language-toggle]").click();
+    await expect(page.locator('.catalog-links [download]')).toHaveText("Export saved");
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(width <= 390, `horizontal overflow: ${width}px`);
     await page.getByRole("searchbox", { name: /search/i }).fill("背景制作");
@@ -854,6 +860,14 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await expect(desktopStories).toHaveCount(1);
     await matchSearch.fill("");
     const ensureSidebar = () => setSidebar(true);
+    await desktop.locator("[data-language-toggle]").click();
+    await expect(desktop.locator(".cloud-snapshot-label")).toContainText("非公開デスクトップ版");
+    await ensureSidebar();
+    await desktop.locator("#manage-sources").click();
+    await expect(desktop.locator(".managed-source p").first()).toContainText("件");
+    await expect(desktop.locator("#source-manager-panel")).not.toContainText(/Last success| stories/);
+    await desktop.locator("#source-manager-close").click();
+    await desktop.locator("[data-language-toggle]").click();
     await ensureSidebar();
     await desktop.getByRole("button", { name: /^Snapshot history/ }).click();
     await expect(desktop.getByRole("link", { name: "Search the full cloud catalog" })).toHaveAttribute("href", "/catalog");
@@ -914,7 +928,7 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
       releaseA();
       await expect(second.getByRole("button", { name: "Remove from saved" })).toBeEnabled();
       await expect(rig.getByRole("button", { name: "Save story" })).toBeDisabled();
-      await expect(desktop).toHaveURL(`${localOrigin}/desktop/`);
+      await expect(desktop).toHaveURL(`${localOrigin}/desktop/?lang=en`);
     } finally { releaseA(); releaseB(); }
     await expect(desktop).toHaveURL(`${localOrigin}/catalog`);
     await desktop.unroute("**/api/v1/saved");

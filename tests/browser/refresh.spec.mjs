@@ -86,6 +86,12 @@ test("public reader revalidates redirected feeds through its service worker", as
     expect(await page.evaluate(() => caches.has("unrelated"))).toBe(true);
     await page.locator(".bottom-nav [data-open-brief]").click();
     await expect(page.getByRole("dialog", { name: "今日の要点" })).toContainText("この期間は要点をまとめられる本文がまだありません");
+    await page.goto(new URL("index.html?lang=ja", page.url()).href);
+    await expect(page.locator("#update-status")).toContainText("オフライン版");
+    await page.locator("[data-language-toggle]").click();
+    await page.reload();
+    await expect(page.locator("#update-status")).toContainText("Offline copy");
+    await expect(page.locator("#story-list")).toContainText("Release 2");
   } finally {
     reader.close();
     release.close();
