@@ -11,17 +11,18 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v37";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v37";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v37";
-import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v37";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v37";
-import { FeedList } from "./feed-list.mjs?v=20261227-v37";
+} from "./domain.mjs?v=20261227-v38";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v38";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v38";
+import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v38";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v38";
+import { FeedList } from "./feed-list.mjs?v=20261227-v38";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
 const privateSnapshotMode = privateCatalogMeta?.content === "snapshot";
 const privateD1Mode = privateCatalogMode && !privateSnapshotMode;
+let pinSync;
 const DEFAULT_WINDOW = privateD1Mode ? "all" : "month";
 const TECH = "Tech & Development";
 const SECTION_TITLES = new Map([
@@ -265,10 +266,35 @@ function refreshPinLinks({ changed = false, backfill = false } = {}) {
     if (changed) localStorage.setItem(storageKeys.pinned, JSON.stringify(ids));
     localStorage.setItem(storageKeys.pinLinks, JSON.stringify([...links.values()]));
     state.pinStorageError = false;
+    pinSync?.changed();
   } catch (error) {
     state.pinStorageError = true;
     console.warn("CG Signal could not persist pins on this device.", error);
   }
+}
+
+// Make the visible ID list durable only after its links. If a write fails
+// (e.g. a quota error), restore the old values, including the sync baseline.
+function storePinFile(file, sessionKey, sessionValue) {
+  const changes = [[storageKeys.pinLinks, JSON.stringify(file.links)],
+    [storageKeys.pinned, JSON.stringify(file.article_ids)]];
+  if (sessionKey) changes.push([sessionKey, sessionValue]);
+  const saved = [];
+  try {
+    for (const [key, value] of changes) {
+      const old = localStorage.getItem(key);
+      if (old === value) continue;
+      localStorage.setItem(key, value);
+      saved.push([key, old]);
+    }
+  } catch {
+    for (const [key, old] of saved.reverse()) {
+      if (old === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, old);
+    }
+    return false;
+  }
+  return true;
 }
 
 function downloadPins(blob, filename) {
@@ -344,6 +370,7 @@ if (!privateCatalogMode) {
     }
     state.pinned = next;
     state.pinLimitReached = false;
+    pinSync?.changed();
     showBookmarkToast("");
     elements.pinResult.textContent = t("Removed one ID-only pin.", "IDのみのピンを1件解除しました。");
     render();
@@ -374,19 +401,7 @@ if (!privateCatalogMode) {
       const data = JSON.parse(await file.text());
       if (!syncStoredPins()) throw new Error(state.pinReadError ? PIN_READ_WARNING : PIN_WRITE_WARNING);
       const plan = mergePins(data, state.pinned, state.pinLinks, state.articles);
-      // Only make new IDs visible after all of their links are safely written.
-      // If the ID write fails, the old list must still have all its links.
-      try {
-        const previous = localStorage.getItem(storageKeys.pinLinks);
-        localStorage.setItem(storageKeys.pinLinks, JSON.stringify([...plan.links.values()]));
-        try {
-          localStorage.setItem(storageKeys.pinned, JSON.stringify([...plan.pinned]));
-        } catch (error) {
-          if (previous === null) localStorage.removeItem(storageKeys.pinLinks);
-          else localStorage.setItem(storageKeys.pinLinks, previous);
-          throw error;
-        }
-      } catch {
+      if (!storePinFile(pinBackup(plan.pinned, plan.links))) {
         elements.pinResult.textContent = t("Could not store the backup. Check free space or browser permissions and try again.");
         return;
       }
@@ -395,6 +410,7 @@ if (!privateCatalogMode) {
       state.pinStorageError = false;
       state.pinLimitReached = false;
       refreshPinLinks();
+      pinSync?.changed();
       elements.pinResult.textContent = t(`Added ${plan.added} ${plan.added === 1 ? "pin" : "pins"}. Existing pins kept.`,
         `ピンを${plan.added}件追加しました。既存のピンはそのままです。`);
       render();
@@ -1451,14 +1467,40 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v37").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v38").catch(() => {}));
 }
 
 installLanguage(() => {
   if (elements.pinResult) elements.pinResult.textContent = "";
+  pinSync?.paint();
   showBookmarkToast("");
   render();
   updateConnection(navigator.onLine, state.feedCached);
   renderFeedNotice({ offline: state.feedCached });
 });
 loadFeed();
+
+// The private catalog retains its own authenticated storage. Neither it
+// nor an unpaired public reader contacts the optional sync service.
+if (!privateCatalogMode) {
+  import("./pairing.mjs?v=20261227-v38").then(({ installPairing }) => {
+    pinSync = installPairing({
+      readPins(linked) {
+        if (linked && localStorage.getItem(storageKeys.pinned) === null) return null;
+        if (!syncStoredPins()) return null;
+        return pinBackup(state.pinned, state.pinLinks);
+      },
+      savePins(file, sessionKey, sessionValue) {
+        if (!storePinFile(file, sessionKey, sessionValue)) return false;
+        syncStoredPins({ backfill: true });
+        if (state.pinned.size < PIN_LIMIT) state.pinLimitReached = false;
+        render();
+        renderFeedNotice({ offline: state.feedCached });
+        return true;
+      },
+    });
+  }).catch(() => {
+    elements.pinResult.textContent = t("Sync is unavailable. You can still use local pins.",
+      "同期機能を読み込めません。端末内のピンは引き続き使えます。");
+  });
+}

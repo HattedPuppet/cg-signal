@@ -1,4 +1,4 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports as workerExports, triggers } from "cf/config";
 import type { AccessConfig } from "./src/catalog-access.ts";
 import { MAX_PROBE_WINDOW_MS, PRIMARY_CRON, PROBE_CRON, RETRY_CRON } from "./src/native-schedule.ts";
 
@@ -16,6 +16,23 @@ const snapshotRequested = nodeProcess.env.CG_SIGNAL_STAGING_PUBLIC_SNAPSHOT === 
 const nativeProbeUntil = nodeProcess.env.CG_SIGNAL_SHADOW_PROBE_UNTIL;
 
 export default defineConfig(({ mode }) => {
+  if (mode === "pin-sync") {
+    const name = "cg-signal-pin-sync";
+    return {
+      worker: {
+        name,
+        entrypoint: "./src/pin-sync.ts",
+        compatibilityDate,
+        workersDev: true,
+        previewUrls: false,
+        exports: { PinStore: workerExports.durableObject({ storage: "sqlite" }) },
+        env: {
+          PIN_STORE: bindings.durableObject({ worker: name, exportName: "PinStore" }),
+          PIN_LIMIT: bindings.rateLimit({ namespace: "81227", simple: { limit: 60, period: 60 } }),
+        },
+      },
+    };
+  }
   if (mode === "native-collector-local" || mode === "native-collector-shadow") {
     const local = mode === "native-collector-local";
     const env = local ? {} : configEnv([".env.private-pilot.local", ".env.private-staging.local", ".env.native-collector-shadow.local"]);

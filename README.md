@@ -93,7 +93,8 @@ content only; the Windows PC does not need to be on.
 Open [CG Signal Mobile](https://cg-signal-public.hattedpuppet.workers.dev/)
 without signing in, then use the browser menu to add it to the home screen.
 The [GitHub Pages reader](https://hattedpuppet.github.io/cg-signal/) has the same
-feed. Each address keeps its own pins and preferences in your browser.
+feed. Each address keeps its own local data. You can pair the two public
+readers or use the same public address in two browsers.
 
 ### Daily briefing feed
 
@@ -175,8 +176,27 @@ the first visible article without a smooth-scroll delay.
 list rejects new pins and keeps the oldest ones. Check filters and disabled
 sources if an item appears to be missing. Publication windows never hide pins.
 
-Public pins belong to the current site, device and browser profile. Cloudflare
-and GitHub Pages have separate storage. Clearing site data, browser eviction or
+**Sync between your phone and PC** is optional. Open the public reader on both.
+On the first, choose **Pinned → Sync devices → Create code**. On the second,
+choose **Pinned → Sync devices → Enter code**, then confirm. A code works once
+within ten minutes. Use only a code you created on your other device. Anyone
+with a valid code can join the group and read or change its pins.
+
+The first sync combines both lists. New pins and removals sync when online,
+on return to the page and within a minute while open. Offline changes stay
+local until the reader reconnects. **Sync now** checks immediately.
+**Disconnect this browser** stops syncing and leaves the pins on that browser.
+Other paired browsers keep sharing. If a device is lost, disconnect the remaining
+devices and pair them again as a new group. Disconnecting does not revoke
+access to data already received by the old group.
+
+Creating a code starts encrypted storage on a separate Cloudflare Worker.
+The browser keeps the group key in site storage. The server sees opaque
+snapshots and request metadata, including size and timing. The server copy
+expires after 180 days of inactivity. The signed-in catalog and local Windows
+dashboard have independent bookmarks. [Sync details](mobile/README.md#paired-browser-sync).
+
+**Keep a backup** even when paired. Clearing site data, browser eviction or
 ending a private browsing session can remove local pins. To keep a copy or
 switch devices, choose **Pinned → Back up pins** and save the JSON file.
 On the destination, choose **Pinned → Restore pins**. This adds missing pins
@@ -199,7 +219,7 @@ added to the repository's public feed configuration.
 The export uses an explicit field allowlist. It never publishes the desktop
 SQLite article history, saved IDs, or any `.cache` file. Learning
 Library, History, and desktop source configuration remain desktop-only;
-mobile source enablement and pins are device-local.
+source preferences stay in the browser. Only pins are shared when paired.
 
 ### How the reader classifies stories
 
@@ -350,6 +370,6 @@ PowerShell session before retrying the task.
 The hidden launcher records the active server in `.cache/server.pid`; the stop
 shortcut only closes that local CG Signal process.
 
-Desktop saved and source mute state stay local to the PC. Mobile pins and source
-enablement stay local to that device and are never synced to the desktop. The
+Saved items in the Windows dashboard stay local to the PC. Public browser
+pins can sync with paired browsers. Source preferences stay on each device. The
 project intent and product requirements are maintained in `PRD.md`.

@@ -98,4 +98,48 @@ link records, excluding images and excerpts. **Restore pins** validates it and
 adds missing pins. The old ID-only JSON also works, but it needs matching
 articles to recover their links. Plain-text export remains available for
 reading. Back up before clearing site data or changing devices, browser
-profiles or sites. Public pins never sync automatically.
+profiles or sites. Backups never include the sync key.
+
+### Paired browser sync
+
+Public readers start unpaired. No sync requests are made until a reader
+chooses **Pinned → Sync devices** and creates or redeems a code. Pair each
+browser profile you want to use, including a standalone phone web app if it
+has separate storage. Each browser keeps its pins in the existing keys and
+stores the group key and last confirmed IDs in `cg-signal-mobile:pin-sync-v1`.
+Use a trusted browser. Scripts running on that origin and anyone with the
+browser profile may be able to access those keys. A code grants full access
+to the group. Never enter a code from someone else.
+
+The first browser generates a random 256-bit group key and an independent
+100-bit, single-use invitation. Web Crypto HKDF derives separate access and
+AES-GCM keys for the invitation and snapshot. Only the encrypted group key
+travels in an invitation. The 20-character code stays out of URLs, storage
+and network requests. The Worker consumes an invitation once or expires it
+after 10 minutes. A failed claim may require a new code.
+
+The snapshot contains the same link metadata as a backup, encrypted with a
+fresh 96-bit IV. The relay receives a bearer capability and stores a digest,
+revision, expiry and ciphertext. It sees request metadata. There are no
+server-side identities or recovery keys. Keep a backup and protect the
+device. **Disconnect this browser** retains its local pins. For a lost or
+untrusted device, disconnect all trusted browsers and create a new group.
+
+On first pairing the two lists are combined. After that only additions and
+removals since the acknowledged set are applied to the current remote copy.
+Each paired client records the IDs being changed before sending a write.
+If an acknowledgement goes missing, the latest local choice for those IDs
+survives a reload. Writers supply the revision. A conflict rereads and
+merges before retrying. Disconnect removes the local key even while
+offline. An outstanding code may still be valid until its ten minutes end.
+The active reader checks every minute and on focus, return online or edits.
+An unchanged check returns no snapshot. Missing, unreadable or corrupt
+snapshots and merges above 1,500 IDs or 2 MiB encrypted are never treated as
+an empty list. Sync pauses and the local backup remains available. A sync
+group expires after 180 days of inactivity. Recovery uses a local backup
+or a device that still holds the pins. Clearing site data removes the key
+and local pins on that browser.
+
+The private catalog uses its existing signed-in storage. It has no pairing
+controls or public sync requests. The Windows dashboard keeps its SQLite
+saves, custom sources and local notes separate.
