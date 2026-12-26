@@ -45,6 +45,16 @@ class LaneClassificationTests(unittest.TestCase):
     def test_engine_versions_and_quoted_titles_do_not_determine_the_subject(self):
         for title in (
             "『Blender 5.3』正式リリース",
+            "『Blender5.3』正式リリース",
+            "『Houdini 21.0』正式リリース",
+            "『Maya 2027』正式リリース",
+            "『ZBrush』を配信開始",
+            "無料ツール『Rig Kit』を配信開始",
+            "3Dモデリングツール『My App』発売",
+            "環境アセット『Stone Walls』を配信開始",
+            "ゲーム用アセット『Grass』を配信開始",
+            "3Dソフト『Clay』発売",
+            "ゲーム開発関連ツールのリリースまとめ",
             "ゲームエンジン『Godot 5.0』正式リリース",
             "Blender用無料アドオン『Fast Rig』を配信開始",
             "ゲーム開発ツール『Art Kit』アップデート配信",
@@ -59,14 +69,35 @@ class LaneClassificationTests(unittest.TestCase):
         for title in (
             "Unreal Engine 5 game gets a release date",
             "Unreal Engine 5 RPG gets a new patch",
+            "Unreal Engine 5 RPG 'Crimson Desert' gets a new patch",
+            "Unreal Engine 5 RPG Crimson Desert gets a release date",
+            "Unreal Engine 5 RPG Crimson Desert announces its beta",
+            "New trailer for a Unity 7-powered indie game",
             "Unreal Engine 5 Game Is Coming to Steam in Early Access",
             "Co-op shooter built in Unity 7 launches next month",
             "Unity 7-powered RPG comes to Steam",
             "Unity 7で開発した『空の島』正式リリース",
+            "Godot 4によるローグライク『空の島』正式リリース",
             "『島』大型アプデでゲームエンジンを刷新",
+            "3Dモデルをなでられるアプリ『海辺』配信開始",
         ):
             with self.subTest(title=title):
                 self.assertEqual(classify_lane(title, "Rendering powered by a new tool", "80-level"), "Industry")
+
+    def test_event_and_book_announcements_depend_on_what_they_offer(self):
+        cases = (
+            ("制作会社の採用基準を聞ける中途向け転職イベントが開催", "Business"),
+            ("ゲームの開発環境を紹介する合同採用イベント", "Business"),
+            ("Registration opens for SIGGRAPH Asia", "Industry"),
+            ("ゲーム業界イベントでの講演タイムテーブル発表", "Industry"),
+            ("『海辺』攻略本がセール中。開発秘話も収録", "Industry"),
+            ("背景アートの書籍『ゲーム用の木のつくり方』が発売", "Tech & Development"),
+            ("SIGGRAPH Asia research paper on lighting", "Tech & Development"),
+            ("ゲーム業界イベントの講演資料を公開", "Tech & Development"),
+        )
+        for title, lane in cases:
+            with self.subTest(title=title):
+                self.assertEqual(classify_lane(title, "", "gamemakers"), lane)
 
     def test_business_evidence_can_outweigh_technical_or_player_terms(self):
         for title in ("Blender developer announces layoffs", "VFX studio is shutting down",

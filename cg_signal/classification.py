@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .story_types import TOOLS, explicit_tech_angle, headline_text
+from .story_types import TECHNICAL_PRODUCT_TERMS, TOOLS, explicit_tech_angle, has_tool_noun, headline_text
 
 
 ASCII_STOPWORDS = {
@@ -53,7 +53,8 @@ _BUSINESS_TITLE_ONLY = (
     "利用規約", "引退", "著作権", "販売本数", "copies sold", "creator economy", "studio budget",
 )
 _BUSINESS_HEADLINE = re.compile(
-    r"採用(?:情報|活動|募集|説明会|強化)|(?:人材|社員|スタッフ|エンジニア)を?採用"
+    r"採用(?:情報|活動|募集|説明会|イベント|強化)|(?:中途|新卒)採用|転職(?:イベント|フェア|説明会)"
+    r"|(?:人材|社員|スタッフ|エンジニア)を?採用"
     r"|経営(?:者|陣|難|戦略|統合|破綻)|(?:事業|業務)(?:展開|戦略|譲渡|撤退|提携)"
     r"|審査基準を改定|削除要請|商標(?:問題|登録|争い|権)|(?<!新)規制|個人情報.{0,12}流出"
     r"|著作権(?:侵害|を?譲渡|を?巡る)|ライセンス(?:契約|上限)|規約更新|行動規範"
@@ -66,20 +67,33 @@ _PLAYER_HEADLINE = re.compile(
     r"t-?shirts?|shortlists?|nominations?)(?![a-z0-9])"
     r"|移植(?:作|版)|経営(?:シム|ゲーム|シミュレーション|ローグ|パート)|シミュレーション(?:ゲーム|rpg)"
     r"|体験版|ガチャ|ゲーム内(?:イベント|課金|価格)|trpg(?:セッション)?ツール"
-    r"|新作ゲーム|(?:steam|switch|ps[45]|ゲーム(?!制作|開発|エンジン|ツクール|用(?:アドオン|ツール|プラグイン))|シム).{0,90}"
+    r"|新作ゲーム|(?:steam|switch|ps[45]|シム|ゲーム(?!制作|開発|エンジン|ツクール"
+    r"|(?:用|向け)(?:アドオン|ツール|プラグイン|アセット|素材|3dモデル))).{0,90}"
     r"(?:発売|アプデ|配信|早期アクセス|セール|正式リリース)"
     r"|(?:ゲーム|作品|映像|ノベル)コンテスト|(?:大会|イベント).{0,30}開催決定"
     r"|(?:ゲーム|シム)『|コラボ.{0,30}開催|(?:新作|番組|映画|ゲーム|』)の?トレーラー"
     r"|\b(?:new episode|oscar-qualified|in this .{0,45}(?:roguelike|platformer|adventure))\b"
-    r"|\b(?:game|rpg|mmorpg|shooter|platformer|roguelike|indie title) "
-    r"(?:(?:gets?|has|receives?|announces?|reveals?|is|will|built|made|powered|with)\b.{0,45}?)?"
-    r"\b(?:launch(?:es|ed)?|releases?|released|updates?|trailer|patch|demo|contest|early access|out now"
+    r"|ストーリー.{0,20}解説|攻略本.{0,24}セール"
+)
+# A named game can intervene between the genre and its launch or patch.
+# An engine version alone should never turn that event into a tool release.
+_GAME_SUBJECT = re.compile(
+    r"\b(?:game(?! (?:engine|dev(?:elopment|elopers?)?|design|assets?|art|studio)\b)"
+    r"|rpg|mmorpg|shooter|platformer|roguelike|indie title)\b"
+)
+_GAME_EVENT = re.compile(
+    r"\b(?:launch(?:es|ed)?|releases?|released|updates?|trailer|patch(?:es)?|demo|contest|early access|out now"
+    r"|beta|playtest|expansion|roadmap"
     r"|(?:coming|comes|heads) to|arrives on)\b"
 )
 # Japanese headlines quote both games and software in 『』. Check the subject
 # before the announcement, not a technology mentioned later in the headline.
 _QUOTED_RELEASE = re.compile(
     r"『([^』]{1,70})』.{0,50}?(?:発売|アプデ|配信|早期アクセス|セール|正式リリース)"
+)
+_EVENT_ANNOUNCEMENT = re.compile(
+    r"登壇決定|(?:講演|セッション).{0,15}タイムテーブル|(?:業界|開発)イベント.{0,40}発表"
+    r"|\b(?:registration|tickets?|a day in the life|guide to)\b.{0,48}\b(?:siggraph|conference|expo|summit)\b"
 )
 
 # Product/player-facing game news belongs in the Industry lane.  Keep these
@@ -143,7 +157,7 @@ TECHNICAL_DETAIL_TERMS = (
     "cedec", "workstation", "クリエイティブイベント", "ビジュアライゼーション",
     "ワークステーション", "翻訳",
     "iteration", "production process", "production style", "イテレーション",
-    "制作工程", "制作スタイル",
+    "制作工程", "制作スタイル", "開発秘話", "ゲーム開発映像",
 )
 
 # Explanatory and research-oriented terms are the strongest technical evidence.
@@ -171,14 +185,6 @@ TECHNICAL_RESOURCE_TERMS = (
     "library", "material", "materials", "middleware", "plugin", "software", "tool",
     "アセット", "アセットパック", "アドオン", "ソフトウェア", "ツール", "プラグイン",
     "ミドルウェア", "モデルパック", "素材",
-)
-
-# Software names can appear incidentally in consumer-game announcements, so
-# they count as evidence but do not bypass the consumer-event guard by themselves.
-TECHNICAL_PRODUCT_TERMS = (
-    "blender", "fab", "gamemaker", "godot", "houdini", "maya", "nuke",
-    "spine 2d", "substance 3d", "substance designer", "substance painter",
-    "unity", "unreal", "unreal engine", "zbrush", "uefn", "clip studio paint",
 )
 
 # Consumer-facing game announcements frequently contain words such as
@@ -362,12 +368,17 @@ def is_player_headline(headline: str) -> bool:
     """Look for explicit consumer news in a normalized title."""
     if _PLAYER_HEADLINE.search(headline):
         return True
-    release = _QUOTED_RELEASE.search(headline)
-    if not release or release[1].strip() in TECHNICAL_PRODUCT_TERMS:
-        return False
-    if re.search(r"(?:製|で(?:開発|制作)(?:した)?|で作った)(?:新作)?$", headline[:release.start()]):
+    if _GAME_SUBJECT.search(headline) and _GAME_EVENT.search(headline) and not has_tool_noun(headline):
         return True
-    return explicit_tech_angle(headline[:release.end()]) != TOOLS
+    release = _QUOTED_RELEASE.search(headline)
+    if not release:
+        return False
+    # A version inside the quoted name identifies the software itself.
+    # A version before the name can merely describe what a game was built in.
+    name = release[1].strip()
+    if name in TECHNICAL_PRODUCT_TERMS or explicit_tech_angle(name) == TOOLS:
+        return False
+    return not has_tool_noun(headline[:release.end()])
 
 
 def classify_lane(title: str, summary: str, source_id: str) -> str:
@@ -380,7 +391,7 @@ def classify_lane(title: str, summary: str, source_id: str) -> str:
     angle = explicit_tech_angle(headline)
     if angle and angle != TOOLS:
         return "Tech & Development"
-    if is_player_headline(headline):
+    if is_player_headline(headline) or _EVENT_ANNOUNCEMENT.search(headline):
         return "Industry"
     if any(contains_term(headline, term) for term in _BUSINESS_TITLE_ONLY):
         return "Business"

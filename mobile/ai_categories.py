@@ -153,7 +153,7 @@ def review_priority(row: dict, data: dict) -> int | None:
     if data["excerpt"] and classify_lane(title, "", row.get("source_id", "")) != lane:
         return 0
     if lane == "Industry":
-        if re.search(r"開発|実装方法|技術|制作工程|解説|裏側|制作手法|making|behind|breakdown|workflow|how to", title):
+        if re.search(r"開発(?:者|秘話|事例|手法)|実装方法|技術|制作工程|解説|裏側|制作手法|making|behind|breakdown|workflow|how to", title):
             return 1
         if is_player_headline(title):
             return None

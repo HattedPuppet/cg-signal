@@ -74,12 +74,14 @@ class AiCategoriesTests(unittest.TestCase):
 
     def test_engine_game_news_stays_local_and_quoted_software_can_use_cached_labels(self):
         game = story(1, title="Unreal Engine 5 RPG gets a new patch")
+        named = story(3, title="Unity 7で開発した『空の島』正式リリース")
+        patch = story(4, title="Unreal Engine 5 RPG Crimson Desert gets a new patch")
         tool = story(2, title="Blender用無料アドオン『Fast Rig』を配信開始",
                      lane="Tech & Development", story_type=ai.TOOLS, story_type_source="rules")
-        cached = {ai.cache_key(ai.evidence_for(row)): ai.TOOLS for row in (game, tool)}
-        result = ai.classify(feed(game, tool), cached, lambda *_args, **_kwargs: self.fail("Unexpected call"))
-        self.assertEqual(result["articles"][0], game)
-        self.assertEqual(result["articles"][1]["story_type_source"], "model")
+        cached = {ai.cache_key(ai.evidence_for(row)): ai.TOOLS for row in (game, named, patch, tool)}
+        result = ai.classify(feed(game, named, patch, tool), cached, lambda *_args, **_kwargs: self.fail("Unexpected call"))
+        self.assertEqual(result["articles"][:3], [game, named, patch])
+        self.assertEqual(result["articles"][3]["story_type_source"], "model")
 
     def test_reservations_share_a_utc_limit_across_requests_and_preserve_cached_decisions(self):
         from mobile.ai_duplicates import PROMPT as group_prompt

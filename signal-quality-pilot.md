@@ -73,18 +73,27 @@ reviewer. Some articles with mixed angles could reasonably fit another lane.
 
 | Measure | Published revision 4 | Revision 5 replay |
 | --- | ---: | ---: |
-| Lane agreement | 1,298 / 1,482 | 1,410 / 1,482 |
-| Tech precision | 322 / 377 | 368 / 387 |
-| Tech recall | 322 / 395 | 368 / 395 |
-| Industry precision | 917 / 1,013 | 957 / 1,001 |
-| Industry recall | 917 / 981 | 957 / 981 |
+| Lane agreement | 1,298 / 1,482 | 1,412 / 1,482 |
+| Tech precision | 322 / 377 | 369 / 387 |
+| Tech recall | 322 / 395 | 369 / 395 |
+| Industry precision | 917 / 1,013 | 958 / 1,001 |
+| Industry recall | 917 / 981 | 958 / 981 |
 | Business recall | 59 / 106 | 85 / 106 |
-| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 14 / 389 |
+| Tech cards outside all three sections, including ambiguous cards | 134 / 378 | 13 / 389 |
 
 The first rule changes were developed on the newest 1,000 stories. On the
 500 older stories, agreement went from 425 to 442 of 495 clear cases before
 any follow-up fixes. The full replay above includes fixes informed by those
-errors. Measure future accuracy on a fresh, separately labeled release.
+errors.
+
+A separate rules-only check used 120 stories from an August 10 export after
+excluding overlapping headlines and test examples. Four were ambiguous. The
+old rules matched 90 of 116 clear stories and the first pass matched 97.
+Three regressions included a career event and two book announcements. After
+fixes informed by that check, the same sample matched 112 of 116. Neither
+final score estimates accuracy on unseen articles.
+
+Measure future accuracy on a fresh, separately labeled release.
 Keep public excerpts and raw model responses out of Git.
 
 ## Local review queue for a public release
