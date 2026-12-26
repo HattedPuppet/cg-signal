@@ -20,6 +20,7 @@ const promotion = /(?:%|％)\s*(?:オフ|OFF)|セール(?:中|開催|情報|対�
 const filler = /^(?:https?:|続きを読む|Read more\b|[」』]|本[記事稿]+では|今回は|ここでは|この記事では|詳しくは|詳しく見て|左が|右が|画像は|上図|下図)|SNSでは.*声が|なんと|盛り上がり|見逃せない|お見逃しなく|ご覧ください|乞うご期待|公式映像を.*編集|詳細は.*記事|話題となって|ぜひ|learn more\b|find out more|check (?:it|them) out|shared some details/iu;
 const comparable = s => clean(s).normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 const negated = /でき(?:な|ません)|しません|していな|ではな|未対応|非対応|不可能|取りやめ|見送り|否定|\b(?:not|cannot|never|unable|unsupported|doesn['’]t|can['’]t)\b/iu;
+const uncertain = /見送|撤回|誤報|デマ|噂|禁止|不可|ない|ません|(?:予定|計画)[はがも]?[な無]し|(?<!開発)中止|\b(?:no (?:plans?|longer|more|commercial|open[ -]source)|rumou?rs?|denies|cancelled|canceled|forbidden|prohibited|won['’]t|isn['’]t)\b/iu;
 
 // feeds.py stores 900 Unicode code points. At that boundary a condition
 // can be missing even if the tail looks like a complete RSS description.
@@ -97,6 +98,14 @@ function nameOf(article) {
 
 function subjectOf(article, excerpt) {
   const title = clean(article.title);
+  // A business excerpt can describe an earlier project without mentioning
+  // the decision that prompted the report. Retain the publisher's wording.
+  if (article.lane === "Business" && !negated.test(title) && !uncertain.test(title)) {
+    const decision = title.split("。", 1)[0];
+    const action = /子会社化|買収|事業譲渡|開発中止|サービス終了|資金調達/u;
+    if (decision.length <= 34 && decision.length + excerpt.length <= 88 &&
+        action.test(decision) && !action.test(excerpt) && !/[？?…]|\.\.\./u.test(decision)) return decision;
+  }
   const name = nameOf(article) || (title.length <= (japanese.test(title) ? 26 : 42) ? title : "");
   if (!name || comparable(excerpt).includes(comparable(name))) return "";
   if (/配信サービス/u.test(title)) return t(`${name} streaming`, `『${name}』の配信`);
@@ -190,12 +199,12 @@ const industryTopics = [
     [/他機種|移植版|に移植|ported to/iu, "ports", "他機種への移植"],
     [/映画化|劇場版.{0,8}制作決定|film adaptation/iu, "films", "映画化"],
   ]],
-  ["Game previews", "試遊の機会", [
+  ["Game previews", "試遊の動向", [
     [/体験版|playable demo/iu, "demos", "体験版"],
     [/(?:α|β|アルファ|ベータ|プレイ|ネットワーク|テクニカル)テスト|playtest|(?:closed|open) beta/iu, "playtests", "テストプレイ"],
     [/早期アクセス|アーリーアクセス|early access/iu, "early access", "早期アクセス"],
     [/試遊会|試遊出展|試遊ブース/u, "hands-on events", "試遊イベント"],
-  ]],
+  ], /終了|終え|終わ|停止|打ち切|締[め切]|中断|完了|取り下げ|延期|\b(?:no|without|closed(?! beta)|closes|closing|end(?:ed|s|ing)?|finish(?:ed|es)?|over|left|leav(?:es|ing)|exits?|out of|unavailable|expired|delayed)\b/iu],
   ["Live game operations", "ゲーム運営の動き", [
     [/サービス(?:を)?(?:終了|停止)|shutting down (?:the )?servers/iu, "shutdowns", "サービス終了・停止"],
     [/サービス(?:を)?再開|メンテナンス(?:が)?終了/u, "resumptions", "運営再開"],
@@ -236,9 +245,9 @@ const productionTopics = [
   ]],
   ["Tool licensing", "制作ツールの利用条件", [
     [/オープンソース|open[ -]source/iu, "open source", "オープンソース"],
-    [/商用(?:利用|ライセンス)|commercial use/iu, "commercial use", "商用利用"],
+    [/商用(?:利用|ライセンス)|\bcommercial use/iu, "commercial use", "商用利用の条件"],
     [/月額|年額|買い切り|サブスク|perpetual licen[cs]e|subscription plan/iu, "pricing models", "料金体系"],
-  ]],
+  ], /非商用|個人利用限定|商用.{0,6}(?:制限|対象外)|\bnon[\s\p{Pd}]?commercial\b|personal use only/iu],
   ["Rendering", "画づくりの手法", [
     [/レイ(?:トレ|・トレーシング)|パストレーシング|\b(?:ray|path)[ -]?tracing/iu, "ray and path tracing", "光線追跡"],
     [/シェーダー|シェーディング|shader|shading/iu, "shading", "シェーディング"],
@@ -251,9 +260,10 @@ const productionTopics = [
 
 function coverage(stories, topics, { minimum = 3, nameExamples = false } = {}) {
   let best = null;
-  for (const [en, ja, patterns] of topics) {
+  for (const [en, ja, patterns, exclude] of topics) {
     const labels = new Map(), articles = [];
     for (const article of stories) {
+      if (exclude?.test(article.title)) continue;
       const hit = patterns.find(([match]) => match.test(article.title));
       if (!hit) continue;
       const name = nameExamples ? nameOf(article) : "";
@@ -381,8 +391,7 @@ export function dailyBrief(articles, { period = "day", now = Date.now(), muted =
   // list of originals available without presenting headlines as reading tips.
   const sources = picks.length ? picks.map(entry => entry.article) : stories.slice(0, 3);
   const theme = comparison(stories, leads);
-  const eligibleTitles = stories.filter(row => !promotion.test(row.title) && !negated.test(row.title) &&
-    !/見送|撤回|誤報|デマ|噂|禁止|不可|(?<!開発)中止|\b(?:rumou?rs?|denies|cancelled|canceled|forbidden|prohibited)\b/iu.test(row.title));
+  const eligibleTitles = stories.filter(row => !promotion.test(row.title) && !negated.test(row.title) && !uncertain.test(row.title));
   const production = theme ? null : coverage(eligibleTitles.filter(row => row.lane === TECH), productionTopics,
     { minimum: 2, nameExamples: true });
   const industry = coverage(eligibleTitles.filter(row => row.lane !== TECH), industryTopics);

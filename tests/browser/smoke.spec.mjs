@@ -905,7 +905,7 @@ test("Japanese brief groups distinct topics on both layouts when publisher text 
   await expect(groups).toHaveCount(2);
   await expect(groups.nth(0).locator("summary")).toContainText("背景の作り方（記事2件）");
   await expect(groups.nth(0).locator("summary")).toContainText("雲の表現（Cloud Lab）、植生（Forest）");
-  await expect(groups.nth(1).locator("summary")).toContainText("試遊の機会（記事3件）");
+  await expect(groups.nth(1).locator("summary")).toContainText("試遊の動向（記事3件）");
   for (const summary of await groups.locator("summary").all()) await summary.click();
   await expect(groups.locator("a")).toHaveCount(5);
   for (const { title, url } of payload.articles) {

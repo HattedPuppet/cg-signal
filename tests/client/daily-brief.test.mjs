@@ -95,6 +95,31 @@ test("adoption conditions and game previews separate industries, skip denials, a
   assert.deepEqual(ai.industry, result.industry);
 });
 
+test("closed or denied previews and non-commercial licenses cannot imply availability", () => {
+  const industry = titles => dailyBrief(titles.map((title, i) => story(String(i), { title, lane: "Industry" })), { now }).industry;
+  for (const excluded of ["体験版は公開しないと開発者が回答", "ベータテストの開催予定なし", "No early access planned",
+    "体験版のダウンロードは終了", "テストプレイ終了", "ベータテスト終了", "早期アクセスを終え正式版に移行",
+    "Demo leaves early access", "Playtest registration closed", "No plans for a playable demo", "試遊会の開催はありません"]) {
+    assert.equal(industry(["体験版の配信を発表", "秋にベータテスト", excluded]), null, excluded);
+  }
+  const a = story("a", { title: "Pine | open source tool" });
+  for (const title of ["Grove | for non-commercial use only", "Grove | noncommercial use only",
+    "「Grove」は非商用利用限定", "「Grove」は商用利用不可", "「Grove」商用利用は認めない"]) {
+    assert.equal(dailyBrief([a, story("b", { title })], { now }).production, null, title);
+  }
+  assert.equal(industry(["サービス終了へ", "メンテナンス終了", "大型アプデ配信"]).articles.length, 3);
+  assert.equal(industry(["開発中止", "新スタジオ設立", "制作会社を買収"]).articles.length, 3);
+  assert.equal(industry(["New playable demo", "Closed beta starts tomorrow", "Early access announced"]).articles.length, 3);
+});
+
+test("when a business excerpt gives background, keep the decision and its qualifier in view", () => {
+  const title = "開発会社、画像技術を持つ「Karst」を子会社化へ。制作体制を強化";
+  const row = story("business", { lane: "Business", title, summary: "携帯ゲーム機にも同社のソフトウェアが採用されていた" });
+  const pick = dailyBrief([row], { now }).picks[0];
+  assert.equal(pick.subject, title.split("。")[0]);
+  assert.equal(pick.text, row.summary);
+});
+
 test("an offline comparison names two different jobs, without treating a publisher or a tag as a tool", () => {
   const a = story("a", { title: "Ocean Kit 1.2 | Water rendering in Blender" });
   const b = story("b", { title: "Shape Kit | NURBS for Blender", source_id: "second" });
