@@ -178,6 +178,11 @@ export function storyCount(n) {
   return t(`${n} ${n === 1 ? "story" : "stories"}`, `${n}件`);
 }
 
+export function expandedWindowNotice(label) {
+  return t(`No articles in the selected publication period. Showing ${label.toLowerCase()} instead.`,
+    `指定した期間に記事がないため、表示範囲を「${t(label)}」に広げました。`);
+}
+
 const times = Object.fromEntries(["en", "ja"].map(code => [code, new Intl.RelativeTimeFormat(code, { numeric: "auto" })]));
 export function relativeTime(value) {
   const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);

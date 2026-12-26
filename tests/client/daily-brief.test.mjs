@@ -55,6 +55,45 @@ test("exclude archived saves and disabled sources, deduplicate leads and recover
   assert.deepEqual(filtered.picks.map(row => row.article.id), ["secondary"]);
 });
 
+test("a muted lead can only contribute a dated, enabled original with its own title and URL", () => {
+  const sources = [{ id: "studio", name: "Studio" }, { id: "other", name: "Other" }];
+  const alternate = { source: "Other", title: "Separate report", url: "https://other.test/one",
+    published_at: "2024-12-31T16:14:00Z" };
+  const muted = new Set(["studio"]);
+  const read = (link, publishers = sources) => dailyBrief([story("one", { cluster_size: 2, sources: publishers,
+    related: [link] })], { now, muted });
+  for (const link of [alternate, { ...alternate, source_id: "other" }]) {
+    const result = read(link);
+    assert.equal(result.total, 1);
+    assert.deepEqual(result.picks, []);
+    assert.equal(result.sources[0].title, alternate.title);
+    assert.equal(result.sources[0].url, alternate.url);
+    assert.equal(result.sources[0].source_id, "other");
+    assert.equal(result.sources[0].summary, "");
+    assert.equal(result.sources[0].published_at, alternate.published_at);
+  }
+  assert.equal(read({ ...alternate, published_at: "2024-12-30T15:00:00Z" }).total, 0);
+  assert.equal(read({ ...alternate, source: "Unknown" }).total, 0);
+  assert.equal(read(alternate, [...sources, { id: "ambiguous", name: "Other" }]).total, 0);
+  muted.add("other");
+  assert.equal(read(alternate).total, 0);
+});
+
+test("a separately enabled interview section only restores its own originals", () => {
+  const section = { id: "automaton-interviews", name: "AUTOMATON Interviews", publisher_id: "automaton" };
+  const lead = story("lead", { source: "AUTOMATON", source_id: "automaton", summary: "",
+    sources: [{ id: "automaton", name: "AUTOMATON" }, section] });
+  const muted = new Set(["automaton"]);
+  const read = row => dailyBrief([row], { now, muted }).sources.map(item => item.url);
+  assert.deepEqual(read(lead), [lead.url]);
+  const link = { source: section.name, url: "https://automaton-media.com/articles/interviewsjp/story",
+    title: "Interview", published_at: lead.published_at };
+  assert.deepEqual(read({ ...lead, related: [link] }), [link.url]);
+  muted.add(section.id);
+  assert.deepEqual(read(lead), []);
+  assert.deepEqual(read({ ...lead, related: [link] }), []);
+});
+
 test("excerpts preserve the original language, skip boilerplate and avoid other publishers' text", () => {
   assert.equal(briefExcerpt(story("a")), "First sentence.");
   assert.equal(briefExcerpt(story("a", { summary: "光の調整が可能。続きはこちら。" })), "光の調整が可能。");

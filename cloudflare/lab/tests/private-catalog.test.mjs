@@ -703,6 +703,19 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await once(server, "listening");
     localOrigin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch();
+    // Cross a month boundary even on the last evening of a month in UTC,
+    // while keeping the fixture inside the three-month window in Japan.
+    const later = new Date(Date.parse(baseline.generated_at) + 35 * 86400_000);
+    for (const path of ["/desktop/", "/"]) {
+      const readerPage = await browser.newPage({ timezoneId: "Asia/Tokyo",
+        viewport: { width: path === "/" ? 390 : 1360, height: 844 } });
+      await readerPage.clock.install({ time: later });
+      await readerPage.goto(localOrigin + path + "?lang=ja");
+      await expect(readerPage.locator("#notice")).toContainText("表示範囲を「過去3か月」に広げました");
+      await readerPage.locator("[data-language-toggle]").click();
+      await expect(readerPage.locator("#notice")).toContainText("Showing last 3 months instead.");
+      await readerPage.close();
+    }
     for (const path of ["/desktop/", "/?saved=1"]) {
       const stalled = await browser.newPage({ viewport: { width: 1360, height: 900 } });
       let release;
