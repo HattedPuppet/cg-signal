@@ -1,0 +1,75 @@
+import { test, expect } from "@playwright/test";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { once } from "node:events";
+
+// Playwright routing disables the browser HTTP cache. Use real loopback
+// responses, with the public reader redirecting to a second origin like Pages.
+test("public reader revalidates redirected feeds through its service worker", async ({ page, context }) => {
+  const checks = [];
+  let version = 1;
+  const release = createServer((req, res) => {
+    const etag = `"release-${version}"`;
+    const status = req.headers["if-none-match"] === etag ? 304 : 200;
+    checks.push(status);
+    res.writeHead(status, {
+      "Access-Control-Allow-Origin": "*", "Cache-Control": "max-age=600", ETag: etag,
+      "Content-Type": "application/json",
+    });
+    if (status === 304) return res.end();
+    const now = new Date().toISOString();
+    res.end(JSON.stringify({
+      feed_schema_version: 2, generated_at: now, sources: [{ id: "fixture", name: "Fixture" }],
+      articles: [{
+        id: "test", source_id: "fixture", source: "Fixture", title: `Release ${version}`,
+        published_at: now, url: "https://example.test/story", summary: "News",
+        lane: "Tech & Development", software_group: "Blender",
+      }],
+    }));
+  });
+  const files = new Map();
+  for (const [dir, names] of Object.entries({
+    "mobile/site": ["index.html", "app.js", "feed-list.mjs", "styles.css", "sw.js", "manifest.json"],
+    static: ["domain.mjs", "mobile-view.mjs", "icon-192.png", "icon-512.png"],
+  })) {
+    for (const name of names) files.set("/" + name, readFileSync(new URL(`../../${dir}/${name}`, import.meta.url)));
+  }
+  const reader = createServer((req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname;
+    if (path === "/feed.json") {
+      res.writeHead(302, { Location: `http://127.0.0.1:${release.address().port}/feed.json` });
+      return res.end();
+    }
+    const file = path === "/" ? "/index.html" : path;
+    if (!files.has(file)) return res.writeHead(404).end();
+    const type = { html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css" };
+    res.setHeader("Content-Type", type[file.split(".").pop()] || "application/octet-stream");
+    res.end(files.get(file));
+  });
+  try {
+    await once(release.listen(0, "127.0.0.1"), "listening");
+    await once(reader.listen(0, "127.0.0.1"), "listening");
+    await page.goto(`http://127.0.0.1:${reader.address().port}/`);
+    await expect(page.locator("#story-list")).toContainText("Release 1");
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    const refresh = page.locator("#refresh-feed");
+    await refresh.click();
+    await expect(refresh).toBeEnabled();
+    expect(checks).toEqual([200, 304]);
+    await expect(page.locator("#update-status")).toContainText("Feed published");
+
+    version++;
+    await refresh.click();
+    await expect(page.locator("#story-list")).toContainText("Release 2");
+    expect(checks).toEqual([200, 304, 200]);
+
+    await page.evaluate(() => localStorage.removeItem("cg-signal-mobile:last-feed"));
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator("#update-status")).toContainText("Offline copy");
+    await expect(page.locator("#story-list")).toContainText("Release 2");
+  } finally {
+    reader.close();
+    release.close();
+  }
+});

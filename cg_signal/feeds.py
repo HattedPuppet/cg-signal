@@ -551,6 +551,7 @@ class FeedService:
 
     def fetch_source(self, source: dict[str, Any], cached: dict[str, Any] | None = None) -> dict[str, Any]:
         cached = self._cached_source_entry(source, cached)
+        checked_at = datetime.now(timezone.utc)
         cached_articles = [
             {
                 **article,
@@ -560,22 +561,25 @@ class FeedService:
                 "accent": source["accent"],
             }
             for article in cached.get("articles", [])
-            if article_is_publishable({**article, "source_id": source["id"]})
+            if article_is_publishable({**article, "source_id": source["id"]}, now=checked_at)
         ]
         diagnostics = _new_feed_diagnostics()
         headers = {
             "User-Agent": "CGSignal/1.0 (local personal RSS reader)",
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5",
         }
-        cache_is_clean = len(cached_articles) == len(cached.get("articles", []))
-        # Reload a contaminated snapshot in full: its old item limit may have
-        # excluded real news behind future/calendar entries.
-        if cached_articles and cache_is_clean and cached.get("etag"):
+        # A 304 validates the XML, but our filtered snapshot also depends on
+        # time. Reparse when a skipped story becomes eligible or when rejected
+        # entries in an old cache may have displaced news under its item limit.
+        next_eligible_at = self.cache_timestamp(cached, "next_eligible_at")
+        validators_current = len(cached_articles) == len(cached.get("articles", [])) and (
+            next_eligible_at is None or checked_at < next_eligible_at
+        )
+        if cached_articles and validators_current and cached.get("etag"):
             headers["If-None-Match"] = str(cached["etag"])
-        if cached_articles and cache_is_clean and cached.get("last_modified"):
+        if cached_articles and validators_current and cached.get("last_modified"):
             headers["If-Modified-Since"] = str(cached["last_modified"])
         started = time.monotonic()
-        checked_at = datetime.now(timezone.utc)
         try:
             response = self.http.get(
                 source["feed"],
@@ -610,6 +614,7 @@ class FeedService:
                     raise ValueError(f"Feed contains more than {MAX_FEED_ENTRIES} entries")
                 entries.append(node)
             articles: list[dict[str, Any]] = []
+            next_eligible_at = None
             item_limit = int(source.get("limit", MAX_ITEMS_PER_SOURCE))
             for item in entries:
                 published, date_status = _item_date(item)
@@ -632,6 +637,9 @@ class FeedService:
                     continue
                 if published > checked_at + PUBLICATION_CLOCK_SKEW:
                     diagnostics["future_date"] += 1
+                    eligible_at = published - PUBLICATION_CLOCK_SKEW
+                    if next_eligible_at is None or eligible_at < next_eligible_at:
+                        next_eligible_at = eligible_at
                     continue
                 if not article_is_publishable(candidate, now=checked_at):
                     diagnostics["non_news"] += 1
@@ -670,6 +678,7 @@ class FeedService:
                 "source": source, "articles": articles, "ok": True, "message": "",
                 "duration_ms": round((time.monotonic() - started) * 1000),
                 "etag": etag, "last_modified": last_modified,
+                "next_eligible_at": next_eligible_at.isoformat() if next_eligible_at else None,
                 "not_modified": False, "used_stale_cache": False,
                 "diagnostics": diagnostics,
                 "last_success_at": checked_at.isoformat(),
@@ -682,8 +691,8 @@ class FeedService:
             # A failed full reload must remain unconditional on the next run.
             # Cleaned articles do not represent the old validator's complete
             # snapshot: news may have been displaced by the rejected entries.
-            "etag": cached.get("etag", "") if cache_is_clean else "",
-            "last_modified": cached.get("last_modified", "") if cache_is_clean else "",
+            "etag": cached.get("etag", "") if validators_current else "",
+            "last_modified": cached.get("last_modified", "") if validators_current else "",
             "not_modified": False, "used_stale_cache": bool(cached_articles),
             "diagnostics": diagnostics,
             "last_success_at": cached.get("last_success_at", ""),
@@ -726,6 +735,7 @@ class FeedService:
                 updated[source_id] = {
                     "feed": source["feed"], "etag": result.get("etag", ""),
                     "last_modified": result.get("last_modified", ""),
+                    "next_eligible_at": result.get("next_eligible_at"),
                     "articles": result["articles"], "checked_at": checked_at, "last_error": "",
                     "last_success_at": result.get("last_success_at", ""),
                 }

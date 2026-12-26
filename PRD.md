@@ -239,9 +239,11 @@ And is actively interested in:
   active-state indication and no required discovery drawer.
 - Keep source management optional: selecting a source is always one tap in the
   feed, while the local manager is reserved for hiding or restoring sources.
-- Combine the compact mobile header and filter drawer into one sticky surface;
-  keep lane, category, and source controls behind a handle that can be tapped
-  or pulled open with a swipe.
+- Keep All, Tech, Industry and Business visible in the sticky header. Within
+  Tech, offer separate views for tutorials, updates and research. Keep category,
+  source and publication windows, including the last 24 hours, in the drawer.
+- Retain pinned links in the public reader after feed rollover. Keep them
+  local to the browser and offer a plain-text export.
 - Provide a persistent fast-jump action that lands on the first visible article
   rather than animating to the document origin.
 - Let each phone enable or disable hosted sources independently, storing the

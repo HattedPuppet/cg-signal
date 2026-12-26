@@ -90,8 +90,10 @@ Actions cache, so a temporary publisher outage or a story rotating out of RSS
 does not make recent coverage disappear. A cache miss publishes current
 content only; the Windows PC does not need to be on.
 
-Open [CG Signal Mobile](https://hattedpuppet.github.io/cg-signal/) on Android,
-then use the browser menu to install it or add it to the home screen.
+Open [CG Signal Mobile](https://cg-signal-public.hattedpuppet.workers.dev/)
+without signing in, then use the browser menu to add it to the home screen.
+The [GitHub Pages reader](https://hattedpuppet.github.io/cg-signal/) has the same
+feed. Each address keeps its own pins and preferences in your browser.
 
 ### Daily briefing feed
 
@@ -111,12 +113,15 @@ check the feed timestamp against the actual run time before reporting coverage.
 
 ### Reading on mobile
 
-The mobile edition opens to **Latest Signal**, a strict newest-first chronology
-with **This month**, **Last 3 months**, and **All available** publication
-windows. **Pinned** stories stay device-local. It also includes one-tap
-category and source chips directly in the feed controls, a header search field
-with text and hashtag support, offline fallback, and Android home-screen
-installation.
+The mobile edition opens to **Latest Signal**, sorted newest first. Tap **Tech**
+or **Industry** in the sticky header to switch directly between technical
+articles and industry news. **All** and **Business** are also available.
+The public reader remembers the section you last selected in Latest.
+Within **Tech**, choose **Tutorials**, **Updates**, or **Research**. **All tech**
+includes stories without those labels. The counts reflect your other filters.
+Open **Filters** for **Last 24 hours**, **This month**, **Last 3 months**,
+or **All available**, plus category and source choices. Search supports plain
+text and hashtags. The reader also works offline after the first load.
 Compact cards are the default; an existing comfortable-layout preference is
 preserved. Stories load 40 at a time, automatically near the end or through
 **Show more**. Filters, pins, and background checks reuse unchanged cards and
@@ -126,8 +131,8 @@ Stories remain in one flat newest-first list without a separate recency board.
 Calendar listings and publication dates more than 10 minutes ahead are excluded
 from the news timeline, including cached and carried-forward entries. Actual
 reporting about events remains eligible. Desktop history is not deleted.
-**Check for updates** downloads the latest published feed; it does not trigger
-the GitHub publisher. The visible app checks again every five minutes and on
+**Check for updates** revalidates the published feed and can reuse an unchanged
+download. This does not trigger the GitHub publisher. The app checks every five minutes and on
 returning to the foreground. New arrivals wait behind a **new stories** button
 instead of moving the list while you read; tap it to start at the latest story.
 The status distinguishes feed publication time
@@ -137,8 +142,13 @@ Optional thumbnail failures do not block publishing current articles; available
 verified previews are bundled and missing ones use the normal placeholder.
 The header and filter drawer share one compact sticky surface: tap or swipe its
 handle to pull the full controls out. A persistent Top button jumps directly to
-the first visible article without a smooth-scroll delay. Pins are stored only
-in that phone's browser.
+the first visible article without a smooth-scroll delay.
+
+**Pinned** keeps up to 1,500 links in this browser, even after stories leave
+the feed. It ignores publication windows and still supports the other filters.
+**Export pinned links** downloads titles, publishers and URLs as text. Export
+before clearing site data. Older ID-only pins gain links when a matching story
+is in a stored or live feed. The ID download also includes unmatched pins.
 
 Source selection never requires opening a separate discovery panel. The optional
 **Manage sources** sheet is only for hiding or restoring sources on this device.

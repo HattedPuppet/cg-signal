@@ -8,9 +8,9 @@
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=20261216-v31" />
+    <link rel="stylesheet" href="./styles.css?v=20261226-v32" />
     <title>CG Signal Mobile</title>
-    <script src="./app.js?v=20261216-v31" type="module"></script>
+    <script src="./app.js?v=20261226-v32" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#story-list">Skip to stories</a>
@@ -34,6 +34,13 @@
         </div>
       </div>
 
+      <div class="lane-row" role="group" aria-label="Information type">
+        <button class="lane-button is-active" type="button" data-lane="All" aria-pressed="true">All <strong>—</strong></button>
+        <button class="lane-button" type="button" data-lane="Tech &amp; Development" aria-pressed="false">Tech <strong>—</strong></button>
+        <button class="lane-button" type="button" data-lane="Industry" aria-pressed="false">Industry <strong>—</strong></button>
+        <button class="lane-button" type="button" data-lane="Business" aria-pressed="false">Business <strong>—</strong></button>
+      </div>
+
       <section class="controls filter-drawer is-collapsed" aria-label="Article filters">
         <button id="filter-drawer-handle" class="filter-drawer-handle" type="button" aria-expanded="false" aria-controls="filter-drawer-content">
           <span class="filter-handle-grip" aria-hidden="true"></span>
@@ -41,17 +48,11 @@
           <span class="filter-handle-icon" aria-hidden="true">⌄</span>
         </button>
 
-        <div id="filter-drawer-content" class="filter-drawer-content">
-          <div class="lane-row" role="group" aria-label="Information type">
-            <button class="lane-button is-active" type="button" data-lane="All">All <strong>—</strong></button>
-            <button class="lane-button" type="button" data-lane="Tech &amp; Development">Tech <strong>—</strong></button>
-            <button class="lane-button" type="button" data-lane="Industry">Industry <strong>—</strong></button>
-            <button class="lane-button" type="button" data-lane="Business">Business <strong>—</strong></button>
-          </div>
-
+        <div id="filter-drawer-content" class="filter-drawer-content" inert>
           <div class="time-window-section">
             <div class="filter-heading"><span>Publication window</span><small>Older stories stay available on desktop</small></div>
             <div class="time-window-list" role="group" aria-label="Filter by publication window">
+              <button class="time-window-button" type="button" data-time-window="day" aria-pressed="false">Last 24 hours</button>
               <button class="time-window-button is-active" type="button" data-time-window="month" aria-pressed="true">This month</button>
               <button class="time-window-button" type="button" data-time-window="quarter" aria-pressed="false">Last 3 months</button>
               <button class="time-window-button" type="button" data-time-window="all" aria-pressed="false">All available</button>
@@ -81,7 +82,7 @@
         <header class="feed-heading">
           <div>
             <p class="eyebrow"><span></span> <span id="feed-kicker">Latest signal</span></p>
-            <h2 id="feed-title">What’s worth a look</h2>
+            <h2 id="feed-title">What is worth a look</h2>
             <div class="update-row feed-update-row">
               <span id="connection-dot" class="connection-dot"></span>
               <span id="update-status">Gathering the latest signal…</span>
@@ -93,6 +94,12 @@
           </div>
         </header>
 
+        <div id="tech-sections" role="group" aria-label="Technical articles" hidden>
+          <button type="button" data-section="">All tech <strong></strong></button>
+          <button type="button" data-section="tutorials">Tutorials <strong></strong></button>
+          <button type="button" data-section="updates">Updates <strong></strong></button>
+          <button type="button" data-section="research">Research <strong></strong></button>
+        </div>
         <div class="new-stories-row" aria-live="polite">
           <button id="new-stories" class="new-stories-button" type="button" hidden>Show latest stories</button>
         </div>
@@ -116,8 +123,9 @@
         <span aria-hidden="true">◎</span>
         <div>
           <strong>Public feed, private reading</strong>
-          <p>This mobile edition contains public RSS excerpts only. Pins stay in this browser. The download lists article IDs for your records and cannot be imported into the private catalog.</p>
+          <p>Pins keep up to 1,500 article links in this browser, even after stories leave the feed. Export links before clearing site data. Older pins without links are included in the ID file. Neither download imports into the private catalog.</p>
           <p><a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a></p>
+          <button type="button" id="export-links" disabled>Export pinned links</button>
           <button type="button" id="export-pins">Export pinned article IDs</button>
         </div>
       </section>

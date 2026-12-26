@@ -644,7 +644,7 @@ class MobileExportTests(unittest.TestCase):
             self.assertIn(f"from {specifier}", javascript)
             self.assertIn(specifier, worker)
         self.assertIn(f'from "./domain.mjs?v={version}"', selector)
-        self.assertIn('fetch("./feed.json", { cache: "no-store", signal: controller.signal })', javascript)
+        self.assertIn('fetch("./feed.json", { cache: "no-cache", credentials: "omit", signal: controller.signal })', javascript)
         self.assertNotIn("reload(", javascript)
         self.assertIn(".then(async (response) =>", worker)
         self.assertIn("const cache = await caches.open(CACHE_NAME);", worker)
@@ -761,7 +761,8 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn("fetch(event.request)", service_worker)
         self.assertIn("feedList.render(articles", javascript)
         self.assertNotIn("function articleRecencyBucket(article)", javascript)
-        self.assertNotIn("Last 24 hours", javascript)
+        self.assertIn('data-time-window="day"', html)
+        self.assertIn('day: "Last 24 hours"', javascript)
         self.assertNotIn("Last 3 days", javascript)
         self.assertNotIn(".recency-section", styles)
 

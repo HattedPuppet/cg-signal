@@ -260,8 +260,9 @@ export function matchesSearch(article, query, options) {
 
 export function publicationWindowStart(timeWindow = "month", now = new Date()) {
   if (timeWindow === "all") return null;
-  const monthOffset = timeWindow === "quarter" ? 2 : 0;
   const current = now instanceof Date ? now : new Date(now);
+  if (timeWindow === "day") return new Date(current.getTime() - 86_400_000);
+  const monthOffset = timeWindow === "quarter" ? 2 : 0;
   return new Date(current.getFullYear(), current.getMonth() - monthOffset, 1);
 }
 
@@ -294,8 +295,8 @@ export function articleWithinPublicationWindow(article, timeWindow = "month", no
 // For a dated cloud snapshot only. Never let an automatically selected
 // calendar window hide an otherwise readable snapshot at a month boundary.
 export function availablePublicationWindow(articles, preferred = "month", now = new Date()) {
-  const candidates = preferred === "month" ? ["month", "quarter", "all"]
-    : preferred === "quarter" ? ["quarter", "all"] : ["all"];
+  const windows = ["day", "month", "quarter", "all"];
+  const candidates = windows.slice(windows.indexOf(preferred));
   return candidates.find(window => articles.some(article => articleWithinPublicationWindow(article, window, now))) ?? preferred;
 }
 

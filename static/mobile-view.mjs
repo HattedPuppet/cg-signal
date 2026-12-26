@@ -1,6 +1,24 @@
-import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261216-v31";
+import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261226-v32";
 
 const DAY = 86_400_000;
+
+// Prefer the publisher's release labels. Baseline feeds still have topic tags.
+const TECH_LABELS = new Map([
+  ["Tutorials & Breakdowns", "tutorials"],
+  ["Tools & Updates", "updates"],
+  ["Research & Techniques", "research"],
+]);
+const TECH_TOPICS = new Map([
+  ["Breakdowns & production stories", "tutorials"],
+  ["Releases & product updates", "updates"],
+  ["Research & emerging tech", "research"],
+]);
+
+function techSections(article) {
+  const label = TECH_LABELS.get(article.story_type);
+  if (label) return [label];
+  return [...new Set((article.topic_tags || []).map(tag => TECH_TOPICS.get(tag)).filter(Boolean))];
+}
 
 function increment(counts, key) {
   counts.set(key, (counts.get(key) || 0) + 1);
@@ -15,7 +33,7 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
   });
   const result = {
     visible: [], pinnedCount: 0, laneTotal: 0, sourceTotal: 0, categoryTotal: 0,
-    lanes: new Map(), sources: new Map(), categories: new Map(),
+    lanes: new Map(), sources: new Map(), categories: new Map(), techSections: new Map(),
   };
 
   // Count each group once per facet, independently of which member
@@ -50,21 +68,30 @@ export function selectMobileView(articles, filters, { privateSnapshot = false, n
     const inView = pins ? isPinned : !(privateSnapshot && article.catalog_saved_only)
       && articleWithinPublicationWindow(article, timeWindow, now);
     const group = pins ? null : article.ai_grouped_into || (lead ? article.id : null);
-    if (inView) {
-      count("laneTotal", null, group);
-      count(result.lanes, article.lane, group);
-    }
     // Public Pins keeps the whole enabled catalog in the source picker.
     if (!inView && !(pins && !privateSnapshot)) continue;
-    if (lane !== "All" && article.lane !== lane) continue;
     if (!searchMatches(article)) continue;
     const categories = articleCategories(article);
     const categoryMatches = category === "All" || categories.includes(category);
+    const sourceMatches = source === "All" || ids.has(source);
+    const matchesBoth = inView && categoryMatches && sourceMatches;
+    if (matchesBoth) {
+      count("laneTotal", null, group);
+      count(result.lanes, article.lane, group);
+    }
+    if (lane !== "All" && article.lane !== lane) continue;
+    if (lane === "Tech & Development") {
+      const sections = techSections(article);
+      if (matchesBoth) {
+        for (const section of sections) count(result.techSections, section, group);
+      }
+      if (filters.techSection && !sections.includes(filters.techSection)) continue;
+    }
     if (categoryMatches) {
       count("sourceTotal", null, group);
       for (const id of ids) count(result.sources, id, group);
     }
-    if (!inView || (source !== "All" && !ids.has(source))) continue;
+    if (!inView || !sourceMatches) continue;
     count("categoryTotal", null, group);
     for (const name of categories) count(result.categories, name, group);
     if (categoryMatches) {

@@ -17,7 +17,7 @@ test("phone facets exclude only their own selection and preserve card order", ()
   assert.deepEqual([...view.sources], [["two", 2], ["one", 1]]);
   assert.equal(view.categoryTotal, 2);
   assert.equal(view.sourceTotal, 2);
-  assert.equal(view.laneTotal, 3);
+  assert.equal(view.laneTotal, 1);
   const partial = selectMobileView(articles, { ...filters, disabledSources: new Set(["one"]) }, { now });
   assert.deepEqual(ids(partial), ["b", "c"]);
   assert.equal(partial.pinnedCount, 1);
@@ -68,5 +68,31 @@ test("Pins bypass recency without leaking saved-only cards into private Latest o
   assert.deepEqual(ids(latest), ["a", "b", "c"]);
   const searched = selectMobileView(feed, { ...pins, search: "#is:new" }, { now, privateSnapshot: true });
   assert.equal(searched.sourceTotal, 0);
-  assert.equal(searched.laneTotal, 1);
+  assert.equal(searched.laneTotal, 0);
+});
+
+test("Tech sections respect existing release labels and fall back to topic tags without hiding unlabeled stories", () => {
+  const rows = [
+    { ...articles[0], story_type: "Tutorials & Breakdowns", topic_tags: ["Research & emerging tech"] },
+    { ...articles[1], topic_tags: ["Releases & product updates", "Research & emerging tech"] },
+    articles[2],
+    { ...articles[0], id: "news", lane: "Industry", topic_tags: ["Releases & product updates"] },
+  ];
+  const select = changes => selectMobileView(rows, { ...filters, lane: "Tech & Development", ...changes }, { now });
+  const tech = select({});
+  assert.deepEqual(ids(tech), ["a", "b", "c"]);
+  assert.deepEqual([...tech.techSections], [["tutorials", 1], ["updates", 1], ["research", 1]]);
+  assert.deepEqual(ids(select({ techSection: "research" })), ["b"]);
+  assert.deepEqual(ids(select({ techSection: "tutorials" })), ["a"]);
+  assert.equal(select({ category: "Unity" }).techSections.has("tutorials"), false);
+  assert.equal(select({ search: "#blender" }).lanes.get("Industry"), 1);
+  assert.deepEqual(ids(select({ lane: "Industry", techSection: "updates" })), ["news"]);
+});
+
+test("the last 24 hours cross calendar months and never trim pins", () => {
+  const midnight = new Date(2026, 11, 1, 0, 15);
+  const rows = articles.map((row, i) => ({ ...row, published_at: new Date(midnight - 86_400_000 + 1 - i).toISOString() }));
+  const select = view => selectMobileView(rows, { ...filters, timeWindow: "day", view }, { now: midnight });
+  assert.deepEqual(ids(select("latest")), ["a", "b"]);
+  assert.deepEqual(ids(select("pinned")), ["a", "c"]);
 });
