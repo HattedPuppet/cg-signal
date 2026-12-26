@@ -27,7 +27,7 @@ export function installPairing({ readPins, savePins }) {
   const el = name => root.querySelector("#sync-" + name);
   if (!crypto.subtle) return;
   let linked = false, busy = false, queued = false, reason = "", message = "";
-  let invite = "", expires = 0, timer, lastSuccess = 0, generation = 0;
+  let invite = "", checking = "", expires = 0, timer, lastSuccess = 0, generation = 0;
 
   function state() {
     try { return localStorage.getItem(SESSION); }
@@ -66,11 +66,14 @@ export function installPairing({ readPins, savePins }) {
   }
 
   async function watch(code) {
-    if (!invite || invite !== code) return;
+    if (!invite || invite !== code || checking === code) return;
+    clearTimeout(timer);
     let result;
     if (Date.now() >= expires) result = "timeout";
     else if (!document.hidden && navigator.onLine) {
+      checking = code;
       try { if (!await offerPending(code)) result = "used"; } catch { /* recheck within the lifetime */ }
+      finally { if (checking === code) checking = ""; }
     }
     if (invite !== code) return;
     if (!result) {
@@ -227,7 +230,7 @@ export function installPairing({ readPins, savePins }) {
   });
   function resume() {
     if (document.hidden || !navigator.onLine) return;
-    if (invite) { clearTimeout(timer); void watch(invite); }
+    if (invite) void watch(invite);
     changed();
   }
   document.addEventListener("visibilitychange", resume);
