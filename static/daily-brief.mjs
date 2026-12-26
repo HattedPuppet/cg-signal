@@ -1,5 +1,5 @@
-import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v38";
-import { language, t, storyCount } from "./language.mjs?v=20261227-v38";
+import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v39";
+import { language, t, storyCount } from "./language.mjs?v=20261227-v39";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

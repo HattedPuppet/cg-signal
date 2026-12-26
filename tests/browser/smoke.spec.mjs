@@ -1,5 +1,8 @@
 import { test, expect, devices } from "@playwright/test";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -774,6 +777,57 @@ test("mobile periodically checks the feed while it remains visible", async ({ br
   }
 });
 
+test("a new worker installs current offline HTML even with a fresh previous HTTP response", async ({ browser }) => {
+  // Route interception disables Chromium's HTTP cache. Serve the real worker
+  // on a loopback origin with a long-lived response for the unversioned page.
+  const script = await readFile(join(PROJECT_ROOT, "mobile/site/sw.js"));
+  let version = "previous";
+  const server = createServer((req, res) => {
+    const { pathname } = new URL(req.url, "http://localhost");
+    if (pathname === "/reader/sw.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript" }).end(script);
+    } else if (pathname === "/reader/" || pathname === "/reader/index.html") {
+      res.writeHead(200, { "Cache-Control": req.url.includes("?") ? "no-store" : "public, max-age=600",
+        "Content-Type": "text/html" }).end(`<main>${version}</main>`);
+    } else res.writeHead(200).end();
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const context = await browser.newContext({ serviceWorkers: "allow" });
+  try {
+    const page = await context.newPage();
+    const root = `http://127.0.0.1:${server.address().port}/reader/`;
+    await page.goto(root);
+    await expect(page.locator("main")).toHaveText("previous");
+    await page.evaluate(() => localStorage.setItem("cg-signal-mobile:pinned", '["kept"]'));
+    version = "current";
+    await page.goto(root + "?lang=ja");
+    await expect(page.locator("main")).toHaveText("current");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register("./sw.js");
+      await navigator.serviceWorker.ready;
+    });
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    // A previous worker may also have cached the specific language URL.
+    // The current worker must prefer its installed shell over that copy.
+    await page.evaluate(async () => {
+      const key = (await caches.keys()).find(name => name.startsWith("cg-signal-mobile-v"));
+      const cache = await caches.open(key);
+      await cache.put(location.href, new Response("<main>stale language URL</main>", {
+        headers: { "Content-Type": "text/html" },
+      }));
+    });
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator("main")).toHaveText("current");
+    expect(await page.evaluate(async () => (await fetch("./feed.json")).status)).toBe(503);
+    expect(await page.evaluate(() => localStorage.getItem("cg-signal-mobile:pinned"))).toBe('["kept"]');
+  } finally {
+    await context.close();
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
 test("mobile feed survives an offline reload through its service worker", async ({ browser }) => {
   const context = await browser.newContext({ ...PIXEL_7, serviceWorkers: "allow" });
   const page = await context.newPage();
@@ -796,6 +850,7 @@ test("mobile feed survives an offline reload through its service worker", async 
       bundledPath: new URL(image.currentSrc).pathname.includes("/thumbnails/"),
     }))).toEqual({ complete: true, naturalWidth: expect.any(Number), sameOrigin: true, bundledPath: true });
     expect((await thumbnail.evaluate((image) => image.naturalWidth))).toBeGreaterThan(0);
+    const thumbnailUrl = await thumbnail.evaluate(image => image.currentSrc);
 
     await page.locator('[data-pin-id="smoke-blender-article"]').click();
     await expect(page.locator("#pinned-total")).toHaveText("1");
@@ -819,7 +874,11 @@ test("mobile feed survives an offline reload through its service worker", async 
       return false;
     })).toBe(true);
 
-    await page.evaluate(() => localStorage.removeItem("cg-signal-mobile:last-feed"));
+    // Simulate a previously saved feed with one missing thumbnail.
+    await page.evaluate(async url => {
+      localStorage.removeItem("cg-signal-mobile:last-feed");
+      for (const name of await caches.keys()) await (await caches.open(name)).delete(url);
+    }, thumbnailUrl);
     const offlineFeedResponses = [];
     const recordOfflineFeed = (response) => {
       if (response.url().endsWith("/feed.json")) {
@@ -835,12 +894,18 @@ test("mobile feed survives an offline reload through its service worker", async 
     page.off("response", recordOfflineFeed);
     await expect(page.locator('[data-view="pinned"]')).toHaveAttribute("aria-current", "page");
     await expect(page.locator("#story-list .story-card:not(.skeleton)")).toHaveCount(1);
+    const missing = page.waitForResponse(r => r.url() === thumbnailUrl);
     await page.locator('[data-view="latest"]').click();
     await expect(page.locator("#story-list")).toHaveAttribute("aria-busy", "false");
     await expect(page.locator("#story-list .story-card:not(.skeleton)")).toHaveCount(2);
     await expect(page.locator("#pinned-total")).toHaveText("1");
     await expect(page.locator("#update-status")).toContainText("Offline copy");
     await expect(page.locator("#notice")).toContainText("Live refresh unavailable");
+    // A missing image must not leave a broken thumbnail or hide a saved link.
+    expect((await missing).status()).toBe(503);
+    await expect(page.locator("#story-list .story-card").first().locator(".story-image.no-image")).toBeVisible();
+    await expect(thumbnail).toHaveCount(0);
+    await expect(page.locator("#pinned-total")).toHaveText("1");
     await expect.poll(() => page.evaluate(() => ({
       controlled: Boolean(navigator.serviceWorker.controller),
       feedCached: Boolean(document.querySelector("#story-list .story-card:not(.skeleton)")),
