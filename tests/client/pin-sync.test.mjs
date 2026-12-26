@@ -150,15 +150,20 @@ test("a change between claiming an invite and the first combined write retries w
 });
 
 test("a stalled response body cannot hold the sync lock beyond the request deadline", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { promise, resolve } = Promise.withResolvers();
+  let expire, reportSignal;
+  const nativeTimer = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (delay !== 12_000) return nativeTimer(callback, delay, ...args);
+    expire = callback;
+  });
+  const pendingSignal = new Promise(resolve => { reportSignal = resolve; });
   const task = claim("ABCD-EFGH-JKLM-NPQR-STUV", async (_, { signal }) => {
-    resolve(signal);
+    reportSignal(signal);
     return new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(4)); } }));
   });
-  const signal = await promise;
+  const signal = await pendingSignal;
   await new Promise(resolve => setImmediate(resolve));
-  t.mock.timers.tick(12_001);
+  expire();
   await assert.rejects(task, /network/);
   assert.equal(signal.aborted, true);
 });

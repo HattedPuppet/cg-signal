@@ -968,7 +968,8 @@ test("optional pairing combines phone and desktop pins and propagates a removal 
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
   const data = new Map();
   const requests = [];
-  const statusGate = Promise.withResolvers();
+  let releaseStatus;
+  const statusGate = new Promise(resolve => { releaseStatus = resolve; });
   const guards = [];
   const url = fixtureUrls.mobile_url;
   async function relay(route) {
@@ -986,7 +987,7 @@ test("optional pairing combines phone and desktop pins and propagates a removal 
     };
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     requests.push({ path, body });
-    if (path === "/v1/status") await statusGate.promise;
+    if (path === "/v1/status") await statusGate;
     if (path === "/v1/write" || path === "/v1/offer") {
       if (path === "/v1/write" && (stored?.version ?? "new") !== version) return route.fulfill({ status: 409, headers });
       const next = crypto.randomUUID();
@@ -1027,7 +1028,7 @@ test("optional pairing combines phone and desktop pins and propagates a removal 
       }
     });
     await expect.poll(() => requests.some(r => r.path === "/v1/read")).toBe(true);
-    statusGate.resolve();
+    releaseStatus();
     expect(requests.filter(r => r.path === "/v1/status")).toHaveLength(1);
     await mobile.locator("#sync-enter").click();
     await mobile.locator("#sync-input").fill(code);
