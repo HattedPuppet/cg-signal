@@ -1,0 +1,116 @@
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from mobile import ai_brief as brief
+from mobile import ai_categories as ai
+
+NOW = datetime(2026, 12, 20, 15, tzinfo=timezone.utc)
+INFO = {"title": "Animation tool released", "excerpt": "The rig can reuse a single camera to track each stride."}
+TIP = {"id": "a1", "quote": "reuse a single camera", "ja": "カメラが一台あれば、歩幅を追跡できます。",
+       "en": "The rig tracks each stride with one camera."}
+
+
+def story(**changes):
+    return {"id": "animation", "title": INFO["title"], "summary": INFO["excerpt"], "published_at": NOW.isoformat(),
+            "lane": brief.TECH, "url": "https://example.test/animation", "source_id": "publisher", **changes}
+
+
+def release(*articles, now=NOW):
+    return {"generated_at": now.isoformat(), "articles": list(articles)}
+
+
+def response(*tips):
+    return {"result": {"model": ai.MODEL, "choices": [{"finish_reason": "stop", "message": {
+        "content": json.dumps({"tips": tips})}}]}}
+
+
+class ReadingTipsTests(unittest.TestCase):
+    def test_evidence_must_add_detail_from_the_excerpt(self):
+        self.assertTrue(brief.validated_tip(TIP, INFO))
+        for changes in ({"quote": "not in the story"}, {"en": "It takes 53 cameras for each shot."},
+                        {"quote": INFO["title"]}, {"ja": "<script>攻撃用のテスト</script>"},
+                        {"en": "Read more at https://example.test"}, {"en": INFO["title"]}, {"ja": "あ" * 81},
+                        {"extra": "ignored"}, {"en": None}):
+            self.assertFalse(brief.validated_tip({**TIP, **changes}, INFO), changes)
+        self.assertFalse(brief.validated_tip(TIP, {**INFO, "title": TIP["quote"]}))
+
+    def test_no_headline_only_archival_duplicate_or_cross_publisher_evidence(self):
+        rows = [story(summary=""), story(summary="3D人-3dnchu-"), story(cluster_size=2), story(related=[{}]),
+                story(ai_grouped_into="other"), story(ai_group_lead=True),
+                story(published_at=(NOW - timedelta(days=2)).isoformat()),
+                story(published_at=(NOW + timedelta(minutes=1)).isoformat())]
+        self.assertFalse(brief.candidates(release(*rows), NOW))
+        pool = [story(id=str(i), priority_score=i, lane="Industry" if i % 2 else brief.TECH) for i in range(30)]
+        selected = brief.candidates(release(*pool), NOW)
+        self.assertEqual([row["id"] for row, _ in selected], ["28", "26", "24", "22", "20", "29", "27", "25"])
+
+    def test_one_shared_request_then_cached_until_evidence_expires_or_changes(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "tips.json"
+            requests = []
+
+            def run(items, **options):
+                self.assertEqual(set(items["a1"]), {"title", "excerpt", "lane"})
+                self.assertNotIn("private", json.dumps(items))
+                self.assertEqual(options["timeout"], 12)
+                requests.append(items)
+                return response(TIP, TIP, {**TIP, "id": "unknown"})
+
+            published = story(notes="private")
+            original = release(published)
+            tips = brief.reading_tips(original, path, run)
+            self.assertEqual(tips, [{**TIP, "id": "animation"}])
+            updated = release(published, story(id="new"), now=NOW + timedelta(hours=7))
+            self.assertEqual(brief.reading_tips(updated, path, run), tips)
+            self.assertEqual(brief.reading_tips(updated, path, None), tips)
+            self.assertEqual(brief.reading_tips(release(story(summary="New excerpt")), path, run), [])
+            self.assertEqual(brief.reading_tips(release(published, now=NOW + timedelta(days=2)), path, run), [])
+            self.assertEqual(len(requests), 1)
+
+    def test_failures_are_bounded_and_dont_publish_unverified_copy(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "tips.json"
+            attempts = []
+
+            def run(*args, **kwargs):
+                attempts.append(1)
+                raise ValueError("Daily estimate exhausted")
+
+            self.assertFalse(brief.reading_tips(release(story()), path, run))
+            self.assertFalse(brief.reading_tips(release(story()), path, run))
+            self.assertEqual(len(attempts), 1)
+            later = release(story(), now=NOW + timedelta(hours=8))
+            self.assertFalse(brief.reading_tips(later, path, run))
+            self.assertEqual(len(attempts), 2)
+            self.assertFalse(brief.responses({"success": False, **response(TIP)}))
+            self.assertFalse(brief.responses(response(TIP, TIP, TIP, TIP)))
+
+    def test_tips_only_use_an_unspent_category_request_and_its_shared_reservation(self):
+        for batches in (2, 3):
+            with self.subTest(batches=batches), TemporaryDirectory() as directory:
+                base = Path(directory) / "dist"
+                base.mkdir()
+                original = release(story(story_type_source="model"))
+                (base / "feed.json").write_text(json.dumps(original), encoding="utf-8")
+                output, cache = base.parent / "output", base.parent / "labels.json"
+                args = ["ai", "--source", str(base), "--output", str(output), "--cache", str(cache)]
+
+                def classify(feed, labels, run):
+                    for _ in range(batches):
+                        run({"a1": INFO}, timeout=5)
+                    return feed
+
+                with (patch("sys.argv", args), patch.dict("os.environ", {
+                        "CG_SIGNAL_WORKERS_AI_ACCOUNT_ID": "a" * 32, "CG_SIGNAL_WORKERS_AI_TOKEN": "fixture-" * 4}),
+                        patch.object(ai, "classify", classify), patch.object(ai, "infer", return_value=response(TIP)) as infer,
+                        patch.object(ai, "reserve_neurons") as reserve):
+                    ai.main()
+                self.assertEqual(infer.call_count, 3)
+                self.assertEqual(reserve.call_count, 3)
+                self.assertTrue(all(c.args[0] == base.parent / "ai-usage.json" for c in reserve.call_args_list))
+                self.assertEqual("reading_tips" in json.loads((output / "feed.json").read_bytes()), batches == 2)
+                self.assertEqual(json.loads((base / "feed.json").read_bytes()), original)

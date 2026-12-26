@@ -16,7 +16,7 @@ To refresh the public UI from a reviewed checkout with `cloudflare/lab` dependen
 cf="$PWD/cloudflare/lab/node_modules/.bin/cf"
 work=$(mktemp -d) && out="$work/cg-signal-public" && mkdir -p "$out/site" || exit 1
 cp mobile/site/{app.js,index.html,feed-list.mjs,manifest.json,styles.css,sw.js} \
-   static/{domain.mjs,mobile-view.mjs,favicon.ico,icon-180.png,icon-192.png,icon-512.png} "$out/site/" || exit 1
+   static/{domain.mjs,mobile-view.mjs,daily-brief.mjs,daily-brief.css,language.mjs,pins.mjs,favicon.ico,icon-180.png,icon-192.png,icon-512.png} "$out/site/" || exit 1
 printf '%s\n' '/feed.json https://hattedpuppet.github.io/cg-signal/feed.json 302' \
   '/thumbnails/* https://hattedpuppet.github.io/cg-signal/thumbnails/:splat 302' > "$out/site/_redirects"
 (cd "$out" && "$cf" deploy site --dry-run && grep '"name":"cg-signal-public"' .cloudflare/output/v1/workers/default/worker.config.json)

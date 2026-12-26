@@ -8,9 +8,10 @@
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=20261227-v33" />
+    <link rel="stylesheet" href="./styles.css?v=20261227-v34" />
+    <link rel="stylesheet" href="./daily-brief.css?v=20261227-v34" />
     <title>CG Signal Mobile</title>
-    <script src="./app.js?v=20261227-v33" type="module"></script>
+    <script src="./app.js?v=20261227-v34" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#story-list">Skip to stories</a>
@@ -89,11 +90,22 @@
             </div>
           </div>
           <div class="feed-heading-actions">
+            <button type="button" class="language-toggle" data-language-toggle lang="ja">日本語</button>
             <button id="refresh-feed" class="density-toggle refresh-feed" type="button" title="Download the latest published feed; this does not force publishers to update">Check for updates</button>
             <button id="density-toggle" class="density-toggle" type="button" aria-label="Use compact cards" aria-pressed="false" title="Use compact cards"><span aria-hidden="true">↕</span><span>Compact</span></button>
           </div>
         </header>
 
+        <section id="pin-tools" class="pin-tools" aria-label="Pin backups" hidden>
+          <div class="pin-actions">
+            <button id="backup-pins" type="button">Back up pins</button>
+            <button id="restore-pins" type="button">Restore pins</button>
+            <input id="pin-file" type="file" accept=".json,application/json" hidden />
+          </div>
+          <p>Saved in this browser. Restore adds missing pins from a backup without replacing yours.</p>
+          <p id="pin-coverage"></p>
+          <p id="pin-result" role="status"></p>
+        </section>
         <div id="tech-sections" role="group" aria-label="Technical articles" hidden>
           <button type="button" data-section="">All tech <strong></strong></button>
           <button type="button" data-section="tutorials">Tutorials <strong></strong></button>
@@ -119,33 +131,44 @@
         </div>
       </section>
 
-      <section class="mobile-boundary" aria-label="Mobile edition privacy">
-        <span aria-hidden="true">◎</span>
-        <div>
-          <strong>Public feed, private reading</strong>
-          <p>Pins keep up to 1,500 article links in this browser, even after stories leave the feed. Export links before clearing site data. Older pins without links are included in the ID file. Neither download imports into the private catalog.</p>
-          <p><a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a></p>
-          <button type="button" id="export-links" disabled>Export pinned links</button>
-          <button type="button" id="export-pins">Export pinned article IDs</button>
+      <aside class="reader-rail" aria-label="Reading tools">
+        <div class="rail-nav">
+          <nav class="bottom-nav" aria-label="Reader views">
+            <button class="is-active" type="button" data-view="latest"><span aria-hidden="true">⌁</span><small>Latest</small></button>
+            <button type="button" data-open-brief aria-haspopup="dialog" disabled><span aria-hidden="true">☷</span><small>Daily brief</small></button>
+            <button type="button" data-view="pinned"><span aria-hidden="true">★</span><small>Pinned</small><strong id="pinned-total">0</strong></button>
+          </nav>
+          <button id="scroll-top-button" class="scroll-top-button" type="button" aria-label="Jump to first article">
+            <span aria-hidden="true">↑</span><small>Top</small>
+          </button>
         </div>
-      </section>
+        <section class="brief-panel" aria-label="Daily highlights">
+          <p class="eyebrow"><span></span>Last 24 hours</p>
+          <h2>At a glance</h2>
+          <div id="brief-preview"></div>
+          <button type="button" data-open-brief aria-haspopup="dialog" disabled>Read daily brief <span aria-hidden="true">→</span></button>
+        </section>
+
+        <section class="mobile-boundary" aria-label="Mobile edition privacy">
+          <span aria-hidden="true">◎</span>
+          <div>
+            <strong>Public feed, private reading</strong>
+            <p>Updates keep pins in this browser. Open Pinned to back them up before clearing site data or switching devices. The private catalog has separate bookmarks.</p>
+            <p><a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a></p>
+            <button type="button" id="export-links" disabled>Export pinned links</button>
+            <button type="button" id="export-pins">Export pinned article IDs</button>
+          </div>
+        </section>
+      </aside>
     </main>
 
-    <nav class="bottom-nav" aria-label="Mobile views">
-      <button class="is-active" type="button" data-view="latest"><span aria-hidden="true">⌁</span><small>Latest</small></button>
-      <button type="button" data-view="pinned"><span aria-hidden="true">★</span><small>Pinned</small><strong id="pinned-total">0</strong></button>
-    </nav>
-
-    <button id="scroll-top-button" class="scroll-top-button" type="button" aria-label="Jump to first article">
-      <span aria-hidden="true">↑</span><small>Top</small>
-    </button>
-
+    <div id="bookmark-toast" class="bookmark-toast" role="status" aria-atomic="true"></div>
     <section id="source-manager-panel" class="source-manager-panel" role="dialog" aria-modal="true" aria-labelledby="source-manager-title" hidden>
       <button class="source-manager-backdrop" type="button" data-close-source-manager aria-label="Close source manager"></button>
       <div class="source-manager-drawer">
         <header>
           <div>
-            <p class="eyebrow"><span></span> On this phone only</p>
+            <p class="eyebrow"><span></span> In this browser</p>
             <h2 id="source-manager-title">Manage sources</h2>
           </div>
           <button type="button" data-close-source-manager aria-label="Close source manager">×</button>

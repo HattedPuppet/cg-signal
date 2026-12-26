@@ -20,6 +20,9 @@ import {
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
+import { installLanguage, language, t, storyCount, relativeTime } from "./language.mjs?v=20261227-v34";
+import { installDailyBrief } from "./daily-brief.mjs";
+
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";
 const cloudMode = Boolean(document.querySelector('meta[name="cg-signal-cloud-desktop"]'));
 let cloudAdapter;
@@ -101,6 +104,8 @@ const state = {
   sessionCutoff: cloudMode ? new Date(Date.now() - 86400000) : parseStoredDate(localStorage.getItem(storageKeys.lastVisit)),
   sessionStartedAt: new Date().toISOString(),
 };
+
+const brief = installDailyBrief(() => ({ payload: state.payload, muted: state.mutedSources }));
 
 let snapshotWindowPreference = state.timeWindow;
 let snapshotWindowChosen = false;
@@ -358,16 +363,18 @@ function renderUserStateControls() {
   elements.userStateStatus.setAttribute("aria-busy", String(state.userStateStatus === "loading" || saving));
   if (state.userStateStatus === "loading") {
     elements.userStateStatus.hidden = false;
-    elements.userStateStatus.innerHTML = "<strong>Loading saved stories and source preferences…</strong>";
+    elements.userStateStatus.innerHTML = t("<strong>Loading saved stories and source preferences…</strong>", "<strong>保存記事と設定を読み込み中…</strong>");
   } else if (state.userStateStatus === "error") {
     elements.userStateStatus.hidden = false;
-    elements.userStateStatus.innerHTML = "<strong>Saved stories and source preferences are unavailable.</strong> <span>Retry to enable saving and source controls.</span> <button type=\"button\" data-retry-user-state>Retry</button>";
+    elements.userStateStatus.innerHTML = t("<strong>Saved stories and source preferences are unavailable.</strong> <span>Retry to enable saving and source controls.</span> <button type=\"button\" data-retry-user-state>Retry</button>",
+      '<strong>保存記事と配信元の設定を取得できません。</strong> <span>もう一度読み込むと保存や設定ができるようになります。</span> <button type="button" data-retry-user-state>再読み込み</button>');
   } else if (state.userStateSaveStatus === "error") {
     elements.userStateStatus.hidden = false;
-    elements.userStateStatus.innerHTML = "<strong>Changes not saved.</strong> <span>Your latest saved/source changes are still local.</span> <button type=\"button\" data-retry-user-state-save>Retry save</button>";
+    elements.userStateStatus.innerHTML = t("<strong>Changes not saved.</strong> <span>Your latest saved/source changes are still local.</span> <button type=\"button\" data-retry-user-state-save>Retry save</button>",
+      '<strong>変更が保存されていません。</strong> <span>最新の変更はこのタブに残っています。</span> <button type="button" data-retry-user-state-save>もう一度保存</button>');
   } else if (saving) {
     elements.userStateStatus.hidden = false;
-    elements.userStateStatus.innerHTML = "<strong>Saving changes…</strong>";
+    elements.userStateStatus.innerHTML = t("<strong>Saving changes…</strong>", "<strong>変更を保存中…</strong>");
   } else {
     elements.userStateStatus.hidden = true;
     elements.userStateStatus.textContent = "";
@@ -392,26 +399,6 @@ function safeUrl(value = "") {
   }
 }
 
-const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-
-function relativeTime(value) {
-  const date = new Date(value);
-  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const intervals = [
-    ["year", 31536000],
-    ["month", 2592000],
-    ["week", 604800],
-    ["day", 86400],
-    ["hour", 3600],
-    ["minute", 60],
-  ];
-  for (const [unit, size] of intervals) {
-    if (Math.abs(seconds) >= size || unit === "minute") {
-      return relativeFormatter.format(Math.round(seconds / size), unit);
-    }
-  }
-  return "just now";
-}
 
 function trimSummary(value = "") {
   const clean = value.replace(/\s+/g, " ").trim();
@@ -447,8 +434,8 @@ function articleMonthKey(article) {
 
 function articleMonthLabel(article) {
   const published = new Date(article.published_at);
-  if (Number.isNaN(published.getTime())) return "Publication date unavailable";
-  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(published);
+  if (Number.isNaN(published.getTime())) return t("Publication date unavailable");
+  return new Intl.DateTimeFormat(language, { month: "long", year: "numeric" }).format(published);
 }
 
 function matchesSource(article) {
@@ -549,7 +536,7 @@ async function loadHistory({ append = false } = {}) {
     if (elements.historyCount) elements.historyCount.textContent = payload.history_count ?? state.historyTotal;
   } catch (error) {
     if (requestId !== state.historyRequestId) return;
-    elements.notice.textContent = `Article history could not be searched. ${error.message}`;
+    elements.notice.textContent = t(`Article history could not be searched. ${error.message}`, `履歴の検索に失敗しました。${error.message}`);
     elements.notice.hidden = false;
   } finally {
     if (requestId === state.historyRequestId) {
@@ -608,7 +595,7 @@ function relatedCoverage(article) {
         </a>`,
     )
     .join("");
-  const coverageLabel = article.related.length === 1 ? "1 related report" : `${article.related.length} related reports`;
+  const coverageLabel = t(article.related.length === 1 ? "1 related report" : `${article.related.length} related reports`, `関連記事 ${article.related.length}件`);
   return `
     <details class="coverage">
       <summary>${coverageLabel}</summary>
@@ -623,10 +610,10 @@ function sourcePreferenceMenu(article) {
   const stateUnavailable = !userStateMutationAllowed();
   return `
     <details class="source-menu">
-      <summary aria-label="Source actions for ${escapeHtml(article.source)}" title="Source actions">•••</summary>
+      <summary aria-label="${t("Source actions for", "配信元の設定")} ${escapeHtml(article.source)}" title="${t("Source actions")}">•••</summary>
       <div class="source-menu-panel">
         <strong>${escapeHtml(article.source)}</strong>
-        <button type="button" data-source-action="${muted ? "restore" : "mute"}" data-preference-source="${escapeHtml(sourceId)}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${muted ? "Restore this source" : "Mute this source"}</button>
+        <button type="button" data-source-action="${muted ? "restore" : "mute"}" data-preference-source="${escapeHtml(sourceId)}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${t(muted ? "Restore this source" : "Mute this source")}</button>
       </div>
     </details>`;
 }
@@ -638,7 +625,7 @@ function storyCard(article) {
   const stateUnavailable = !userStateMutationAllowed() || cloudBookmarksPending.has(cloudBookmark) || cannotBookmark;
   const imageUrl = safeImageUrl(article.image);
   const image = imageUrl === "#" ? "" : `<img src="${escapeHtml(imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`;
-  const coverage = article.source_count > 1 ? `${article.source_count} sources` : "Single source";
+  const coverage = article.source_count > 1 ? t(`${article.source_count} sources`, `配信元 ${article.source_count}件`) : t("Single source");
   const lane = article.lane || "Tech & Development";
   const laneLabel = lane === "Business" ? "Business" : lane === "Industry" ? "Industry" : "Tech";
   const laneClass = lane === "Business" ? "is-business" : lane === "Industry" ? "is-industry" : "";
@@ -651,20 +638,20 @@ function storyCard(article) {
     .filter((reason) => reason !== category && !reason.startsWith("Other "))
     .slice(0, 3);
   const reasonMarkup = reasons.length
-    ? `<div class="story-reasons">${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}</div>`
+    ? `<div class="story-reasons">${reasons.map((reason) => `<span>${escapeHtml(t(reason))}</span>`).join("")}</div>`
     : "";
   return `
     <article class="story-card${state.keyboardArticleId === article.id ? " is-keyboard-active" : ""}" data-id="${escapeHtml(article.id)}" tabindex="-1" style="--story-accent:${escapeHtml(article.accent)}">
       <div class="story-visual${image ? "" : " image-failed"}" data-category="${escapeHtml(category)}">
         ${image}
         <div class="visual-overlay"></div>
-        <span class="visual-category">${escapeHtml(category)}</span>
+        <span class="visual-category">${escapeHtml(t(category))}</span>
       </div>
       <div class="story-body">
         <div class="story-meta">
           <div class="story-classification">
             <span class="source-label">${escapeHtml(article.source)}</span>
-            <span class="lane-badge${laneClass ? ` ${laneClass}` : ""}">${laneLabel}</span>
+            <span class="lane-badge${laneClass ? ` ${laneClass}` : ""}">${t(laneLabel)}</span>
           </div>
           <time class="story-time" datetime="${escapeHtml(article.published_at)}" title="${escapeHtml(new Date(article.published_at).toLocaleString())}">${escapeHtml(relativeTime(article.published_at))}</time>
         </div>
@@ -676,7 +663,7 @@ function storyCard(article) {
         <div class="story-footer">
           <div class="source-stack">${sourceStack(article)}<span class="coverage-label">${coverage}</span></div>
           <div class="card-actions">
-            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}"${cannotBookmark ? " data-save-unavailable" : ""}${cloudMode ? ` data-cloud-bookmark="${escapeHtml(cloudBookmark)}"` : ""} aria-label="${cannotBookmark ? "Bookmark not available for this story" : saved ? "Remove from saved" : "Save story"}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
+            <button class="save-button${saved ? " is-saved" : ""}" type="button" data-save-id="${escapeHtml(article.id)}"${cannotBookmark ? " data-save-unavailable" : ""}${cloudMode ? ` data-cloud-bookmark="${escapeHtml(cloudBookmark)}"` : ""} aria-label="${t(cannotBookmark ? "Bookmark not available for this story" : saved ? "Remove from saved" : "Save story")}" aria-pressed="${saved}" ${stateUnavailable ? "disabled" : ""} aria-disabled="${stateUnavailable}">${saved ? "★" : "☆"}</button>
             ${sourcePreferenceMenu(article)}
           </div>
         </div>
@@ -687,7 +674,7 @@ function storyCard(article) {
 
 function newSinceDivider(count) {
   const label = cloudMode ? "published in the last 24 hours" : "new since your last visit";
-  return `<div class="new-since-divider" role="separator"><span>${count} ${label}</span></div>`;
+  return `<div class="new-since-divider" role="separator"><span>${t(`${count} ${label}`, cloudMode ? `過去24時間の新着 ${count}件` : `前回の閲覧以降の新着 ${count}件`)}</span></div>`;
 }
 
 function latestStoryMarkup(visible, newCount, start = 0, end = visible.length) {
@@ -725,7 +712,7 @@ function libraryStoryMarkup(visible) {
   });
   return orderedGroups.map(([group, articles]) => `
     <section class="library-group" aria-labelledby="library-${escapeHtml(group).replaceAll(" ", "-")}">
-      <header><h2 id="library-${escapeHtml(group).replaceAll(" ", "-")}">${escapeHtml(group)}</h2><span>${articles.length}</span></header>
+      <header><h2 id="library-${escapeHtml(group).replaceAll(" ", "-")}">${escapeHtml(t(group))}</h2><span>${articles.length}</span></header>
       <div class="library-grid">${articles.map(storyCard).join("")}</div>
     </section>`).join("");
 }
@@ -733,13 +720,14 @@ function libraryStoryMarkup(visible) {
 function historyControlsMarkup() {
   if (!usesHistoryView()) return "";
   if (state.historyLoading && !state.historyArticles.length) {
-    return `<div class="history-loading" role="status"><span></span> ${cloudMode ? "Searching the snapshot…" : "Searching your local history…"}</div>`;
+    return `<div class="history-loading" role="status"><span></span> ${t(cloudMode ? "Searching the snapshot…" : "Searching your local history…")}</div>`;
   }
   if (!state.historyHasMore && !state.historyLoading) return "";
   return `
     <div class="history-load-more">
       <button type="button" data-load-more-history ${state.historyLoading ? "disabled" : ""}>
-        ${state.historyLoading ? "Loading…" : `Load more · ${state.historyArticles.length} of ${state.historyTotal}`}
+        ${state.historyLoading ? t("Loading…") : t(`Load more · ${state.historyArticles.length} of ${state.historyTotal}`,
+            `さらに表示（全${state.historyTotal}件中${state.historyArticles.length}件）`)}
       </button>
     </div>`;
 }
@@ -771,7 +759,7 @@ function renderFacetButtons(element, kind, allLabel, allCount, categories, count
       const active = button.value === "All" ? selected.size === 0 : selected.has(button.value);
       return `
         <button class="facet-button ${kind}-button" type="button" data-${kind}="${escapeHtml(button.value)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(button.color)}">
-          <span>${escapeHtml(button.label)}</span>
+          <span>${escapeHtml(t(button.label))}</span>
           <strong>${button.count}</strong>
         </button>`;
     })
@@ -846,6 +834,7 @@ if ("IntersectionObserver" in window) {
 }
 
 function render() {
+  brief.refresh();
   if (!state.payload) {
     renderUserStateControls();
     return;
@@ -895,21 +884,21 @@ function render() {
     saved: ["Your learning library is empty", "Save a story to keep it available here."],
     history: ["No articles match", "Try a broader search or restore your source filters."],
   }[state.view] || ["No signal here yet", "Try another category, clear your source filters, or refresh the feeds."];
-  elements.empty.querySelector("h2").textContent = emptyCopy[0];
-  elements.empty.querySelector("p").textContent = emptyCopy[1];
+  elements.empty.querySelector("h2").textContent = t(emptyCopy[0]);
+  elements.empty.querySelector("p").textContent = t(emptyCopy[1]);
   const resultCount = usesHistoryView() ? state.historyTotal : visible.length;
-  elements.visibleCount.textContent = `${resultCount} ${resultCount === 1 ? "story" : "stories"}`;
-  elements.newSince.textContent = state.sessionCutoff && newCount ? `${newCount} new` : "";
+  elements.visibleCount.textContent = storyCount(resultCount);
+  elements.newSince.textContent = state.sessionCutoff && newCount ? t(`${newCount} new`, `新着 ${newCount}件`) : "";
   elements.newSince.hidden = !(state.sessionCutoff && newCount);
   const latestCount = groupedCards(inWindow).length;
   elements.allCount.textContent = latestCount;
   elements.savedCount.textContent = cloudMode ? state.payload.savedCount ?? 0 : state.saved.size;
   elements.historyCount.textContent = state.payload.history_count ?? state.historyTotal ?? "—";
-  elements.sortLabel.textContent = {
+  elements.sortLabel.textContent = t({
     saved: "Learning library",
     history: cloudMode ? "Snapshot history" : "Full history",
-    all: `${TIME_WINDOW_LABELS[state.timeWindow]} · newest first`,
-  }[state.view] || "Newest first";
+    all: `${t(TIME_WINDOW_LABELS[state.timeWindow])} · ${t("newest first", "新着順")}`,
+  }[state.view] || "Newest first");
 
   document.querySelectorAll("[data-view]").forEach((button) => {
     const active = button.dataset.view === state.view;
@@ -943,7 +932,7 @@ function renderSources(sources) {
       const muted = state.mutedSources.has(source.id);
       const stateUnavailable = muted && !userStateMutationAllowed();
       const active = state.activeSources.has(source.id) && !muted;
-      const status = muted ? "Muted — click to restore" : active ? "Included" : "Filtered out";
+      const status = t(muted ? "Muted — click to restore" : active ? "Included" : "Filtered out");
       return `
         <button class="source-button${active ? "" : " is-muted"}${muted ? " is-source-muted" : ""}" type="button" data-source-id="${escapeHtml(source.id)}" style="--source-accent:${escapeHtml(source.accent)}" aria-pressed="${active}" aria-disabled="${stateUnavailable}" ${stateUnavailable ? "disabled" : ""} title="${escapeHtml(status)}">
           <span class="source-dot"></span>
@@ -953,6 +942,15 @@ function renderSources(sources) {
         </button>`;
     })
     .join("");
+}
+
+function renderFeedTime(payload) {
+  elements.lastUpdated.textContent = payload.generated_at && !payload.releaseUnavailable
+    ? [t(`Updated ${relativeTime(payload.generated_at)}`, `更新 ${relativeTime(payload.generated_at)}`),
+      payload.cached && t("local cache", "キャッシュ"),
+      payload.refreshing && t("refreshing", "更新中"),
+      payload.thumbnails_refreshing && t("loading images", "画像を読み込み中")].filter(Boolean).join(" · ")
+    : t("Update time unavailable", "更新日時不明");
 }
 
 function updateDashboard(payload, { background = false } = {}) {
@@ -970,9 +968,7 @@ function updateDashboard(payload, { background = false } = {}) {
   }
   state.knownSourceIds = new Set((state.payload.sources || []).map((source) => source.id));
   state.knownArticleIds = new Set(state.articles.map((article) => article.id));
-  elements.lastUpdated.textContent = payload.generated_at && !payload.releaseUnavailable
-    ? `Updated ${relativeTime(payload.generated_at)}${payload.cached ? " · local cache" : ""}${payload.refreshing ? " · refreshing" : ""}${payload.thumbnails_refreshing ? " · loading images" : ""}`
-    : "Update time unavailable";
+  renderFeedTime(payload);
   renderSources(state.payload.sources || []);
   showWarnings(payload);
   render();
@@ -981,7 +977,7 @@ function updateDashboard(payload, { background = false } = {}) {
   if (background && previousIds.size) {
     const arrived = state.articles.filter((article) => !article.ai_grouped_into && !previousIds.has(article.id)).length;
     if (arrived) {
-      elements.notice.textContent = `${arrived} new ${arrived === 1 ? "story has" : "stories have"} arrived. The board is up to date.`;
+      elements.notice.textContent = t(`${arrived} new ${arrived === 1 ? "story has" : "stories have"} arrived. The board is up to date.`, `新着記事${arrived}件を追加しました。`);
       elements.notice.hidden = false;
     }
   }
@@ -1031,7 +1027,7 @@ function syncAfterThumbnailRefresh(payload) {
 
 function showWarnings(payload) {
   if (cloudMode && payload.releaseUnavailable) {
-    elements.notice.textContent = "Latest is unavailable. The Learning Library uses a separate bookmark service.";
+    elements.notice.textContent = t("Latest is unavailable. The Learning Library uses a separate bookmark service.");
     elements.notice.hidden = false;
     return;
   }
@@ -1049,11 +1045,11 @@ function showWarnings(payload) {
   if (widerWindow) messages.push(`No articles in the selected publication period. Showing ${TIME_WINDOW_LABELS[state.timeWindow].toLowerCase()} instead.`);
   if (olderSnapshot) messages.push("This snapshot is older than 90 minutes. Checking does not run the RSS collector.");
   if (payload.stale) messages.push("Live refresh unavailable · showing cached stories");
-  else if (warnings.length) messages.push(`${names.length || "Some"} sources unavailable · showing cached stories`);
+  else if (warnings.length) messages.push(t(`${names.length || "Some"} sources unavailable · showing cached stories`, `配信元${names.length || "一部"}件を取得できないため、保存済みの記事を表示しています。`));
   const detail = names.length
-    ? `<details><summary>Show unavailable sources</summary><span>${names.map(escapeHtml).join(", ")}</span></details>`
+    ? `<details><summary>${t("Show unavailable sources")}</summary><span>${names.map(escapeHtml).join(", ")}</span></details>`
     : "";
-  elements.notice.innerHTML = messages.map(message => `<strong>${escapeHtml(message)}</strong>`).join(" ") + detail;
+  elements.notice.innerHTML = messages.map(message => `<strong>${escapeHtml(t(message))}</strong>`).join(" ") + detail;
   elements.notice.hidden = false;
 }
 
@@ -1101,7 +1097,7 @@ async function loadFeed(
   } catch (error) {
     if (cloudSessionEnded) return;
     if (cloudMode && state.payload) {
-      elements.notice.textContent = "Could not load a newer snapshot. Showing what was already loaded in this tab.";
+      elements.notice.textContent = t("Could not load a newer snapshot. Showing what was already loaded in this tab.");
       elements.notice.hidden = false;
       return;
     }
@@ -1109,12 +1105,12 @@ async function loadFeed(
       console.warn("Background feed check failed; keeping the current board.", error);
       return;
     }
-    elements.notice.textContent = `The feeds could not be gathered. ${error.message}`;
+    elements.notice.textContent = t(`The feeds could not be gathered. ${error.message}`, `記事を取得できませんでした。${error.message}`);
     elements.notice.hidden = false;
     elements.grid.hidden = true;
     elements.empty.hidden = false;
-    elements.empty.querySelector("h2").textContent = "The signal is temporarily quiet";
-    elements.empty.querySelector("p").textContent = "Check your connection, then refresh the dashboard.";
+    elements.empty.querySelector("h2").textContent = t("The signal is temporarily quiet");
+    elements.empty.querySelector("p").textContent = t("Check your connection, then refresh the dashboard.");
   } finally {
     if (!background) {
       elements.refresh.classList.remove("is-loading");
@@ -1144,37 +1140,37 @@ async function requestJson(url, options = {}) {
 
 function renderManagedSources() {
   if (cloudMode) {
-    elements.configuredSourceCount.textContent = `${state.managedSources.length} in the snapshot`;
+    elements.configuredSourceCount.textContent = t(`${state.managedSources.length} in the snapshot`, `配信元 ${state.managedSources.length}件`);
     elements.managedSourceList.innerHTML = state.managedSources.map(source => `
       <article class="managed-source"><div class="managed-source-copy">
-        <strong>${escapeHtml(source.name)}</strong> <a href="${escapeHtml(safeUrl(source.site))}" target="_blank" rel="noopener noreferrer">Publisher</a>
-        <p>${source.ok && !source.used_stale_cache ? "Available in snapshot" : "Unavailable at collection"} · ${escapeHtml(source.count || 0)} stories
+        <strong>${escapeHtml(source.name)}</strong> <a href="${escapeHtml(safeUrl(source.site))}" target="_blank" rel="noopener noreferrer">${t("Publisher")}</a>
+        <p>${t(source.ok && !source.used_stale_cache ? "Available in snapshot" : "Unavailable at collection")} · ${escapeHtml(source.count || 0)} stories
         ${source.last_success_at ? ` · Last success ${escapeHtml(relativeTime(source.last_success_at))}` : ""}</p>
       </div></article>`).join("");
     return;
   }
-  elements.configuredSourceCount.textContent = `${state.managedSources.length} configured`;
+  elements.configuredSourceCount.textContent = t(`${state.managedSources.length} configured`, `登録済み ${state.managedSources.length}件`);
   elements.managedSourceList.innerHTML = state.managedSources.map((source) => `
     <article class="managed-source${source.enabled ? "" : " is-disabled"}" style="--source-accent:${escapeHtml(source.accent)}">
       <span class="managed-source-accent" aria-hidden="true"></span>
       <div class="managed-source-copy">
         <div class="managed-source-title">
           <strong>${escapeHtml(source.name)}</strong>
-          <span>${source.is_builtin ? "Built in" : "Custom"}</span>
+          <span>${t(source.is_builtin ? "Built in" : "Custom")}</span>
           ${source.enabled ? "" : "<em>Disabled</em>"}
         </div>
         <a href="${escapeHtml(safeUrl(source.feed))}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.feed)}</a>
         <p data-source-test-status="${escapeHtml(source.id)}"></p>
       </div>
       <div class="managed-source-actions">
-        <button class="secondary-action" type="button" data-test-source="${escapeHtml(source.id)}">Test</button>
-        <button class="source-toggle${source.enabled ? "" : " is-enable"}" type="button" data-toggle-source="${escapeHtml(source.id)}" data-source-enabled="${source.enabled}">${source.enabled ? "Disable" : "Enable"}</button>
+        <button class="secondary-action" type="button" data-test-source="${escapeHtml(source.id)}">${t("Test")}</button>
+        <button class="source-toggle${source.enabled ? "" : " is-enable"}" type="button" data-toggle-source="${escapeHtml(source.id)}" data-source-enabled="${source.enabled}">${t(source.enabled ? "Disable" : "Enable")}</button>
       </div>
     </article>`).join("");
 }
 
 async function loadManagedSources() {
-  elements.managedSourceList.innerHTML = `<div class="managed-source-loading"><span></span> Loading configured sources…</div>`;
+  elements.managedSourceList.innerHTML = `<div class="managed-source-loading"><span></span> ${t("Loading configured sources…")}</div>`;
   try {
     const payload = await requestJson("/api/sources");
     state.managedSources = payload.sources || [];
@@ -1185,7 +1181,7 @@ async function loadManagedSources() {
 }
 
 function setSourceFormStatus(message, type = "") {
-  elements.sourceFormStatus.textContent = message;
+  elements.sourceFormStatus.textContent = t(message);
   elements.sourceFormStatus.dataset.status = type;
 }
 
@@ -1211,7 +1207,7 @@ function setSidebarOpen(open, { focus = false } = {}) {
   document.querySelector("#desktop-sidebar").inert = !state.sidebarOpen;
   localStorage.setItem(storageKeys.sidebar, state.sidebarOpen ? "1" : "0");
   elements.sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen));
-  const label = state.sidebarOpen ? "Hide navigation panel" : "Show navigation panel";
+  const label = t(state.sidebarOpen ? "Hide navigation panel" : "Show navigation panel");
   elements.sidebarToggle.setAttribute("aria-label", label);
   elements.sidebarToggle.title = label;
   const icon = elements.sidebarToggle.querySelector("[data-sidebar-toggle-icon]");
@@ -1235,8 +1231,8 @@ document.addEventListener("focusin", autoDismissSidebar);
 async function testConfiguredSource(sourceId, button) {
   const status = elements.managedSourceList.querySelector(`[data-source-test-status="${CSS.escape(sourceId)}"]`);
   button.disabled = true;
-  button.textContent = "Testing…";
-  if (status) status.textContent = "Contacting the feed…";
+  button.textContent = t("Testing…");
+  if (status) status.textContent = t("Contacting the feed…");
   try {
     const result = await requestJson("/api/sources/test", {
       method: "POST",
@@ -1244,7 +1240,7 @@ async function testConfiguredSource(sourceId, button) {
     });
     if (status) {
       status.textContent = result.ok
-        ? `Working · ${result.count} recent ${result.count === 1 ? "item" : "items"} · ${result.duration_ms} ms`
+        ? t(`Working · ${result.count} recent ${result.count === 1 ? "item" : "items"} · ${result.duration_ms} ms`, `接続成功・新着${result.count}件・${result.duration_ms} ms`)
         : `Could not read feed · ${result.message || "No valid articles were returned."}`;
       status.dataset.status = result.ok ? "success" : "error";
     }
@@ -1255,13 +1251,13 @@ async function testConfiguredSource(sourceId, button) {
     }
   } finally {
     button.disabled = false;
-    button.textContent = "Test";
+    button.textContent = t("Test");
   }
 }
 
 async function toggleConfiguredSource(sourceId, enabled, button) {
   button.disabled = true;
-  button.textContent = enabled ? "Enabling…" : "Disabling…";
+  button.textContent = t(enabled ? "Enabling…" : "Disabling…");
   try {
     await requestJson("/api/sources/toggle", {
       method: "POST",
@@ -1272,7 +1268,7 @@ async function toggleConfiguredSource(sourceId, enabled, button) {
   } catch (error) {
     setSourceFormStatus(error.message, "error");
     button.disabled = false;
-    button.textContent = enabled ? "Enable" : "Disable";
+    button.textContent = t(enabled ? "Enable" : "Disable");
   }
 }
 
@@ -1488,17 +1484,17 @@ elements.testFeedUrl.addEventListener("click", async () => {
     site: elements.sourceSiteUrl.value.trim(),
   };
   elements.testFeedUrl.disabled = true;
-  elements.testFeedUrl.textContent = "Testing…";
+  elements.testFeedUrl.textContent = t("Testing…");
   setSourceFormStatus("Contacting the feed…");
   try {
     const result = await requestJson("/api/sources/test", {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    const sample = result.sample_titles?.[0] ? ` First item: ${result.sample_titles[0]}` : "";
+    const sample = result.sample_titles?.[0] ? t(` First item: ${result.sample_titles[0]}`, ` 最新記事　${result.sample_titles[0]}`) : "";
     setSourceFormStatus(
       result.ok
-        ? `Feed works · ${result.count} recent ${result.count === 1 ? "item" : "items"} · ${result.duration_ms} ms.${sample}`
+        ? t(`Feed works · ${result.count} recent ${result.count === 1 ? "item" : "items"} · ${result.duration_ms} ms.${sample}`, `接続成功・新着${result.count}件・${result.duration_ms} ms。${sample}`)
         : `Could not read this feed. ${result.message || "No valid RSS or Atom items were found."}`,
       result.ok ? "success" : "error",
     );
@@ -1506,7 +1502,7 @@ elements.testFeedUrl.addEventListener("click", async () => {
     setSourceFormStatus(error.message, "error");
   } finally {
     elements.testFeedUrl.disabled = false;
-    elements.testFeedUrl.textContent = "Test URL";
+    elements.testFeedUrl.textContent = t("Test URL");
   }
 });
 
@@ -1520,7 +1516,7 @@ elements.sourceForm.addEventListener("submit", async (event) => {
     site: elements.sourceSiteUrl.value.trim(),
   };
   submit.disabled = true;
-  submit.textContent = "Adding…";
+  submit.textContent = t("Adding…");
   setSourceFormStatus("Saving this source locally…");
   try {
     const result = await requestJson("/api/sources", {
@@ -1528,14 +1524,14 @@ elements.sourceForm.addEventListener("submit", async (event) => {
       body: JSON.stringify(payload),
     });
     elements.sourceForm.reset();
-    setSourceFormStatus(`${result.source.name} was added and enabled.`, "success");
+    setSourceFormStatus(t(`${result.source.name} was added and enabled.`, `${result.source.name}を追加して有効にしました。`), "success");
     await loadManagedSources();
     await loadFeed(true);
   } catch (error) {
     setSourceFormStatus(error.message, "error");
   } finally {
     submit.disabled = false;
-    submit.textContent = "Add source";
+    submit.textContent = t("Add source");
   }
 });
 
@@ -1599,6 +1595,7 @@ document.querySelector("#theme-toggle").addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (brief.dialog.open) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     elements.search.focus();
@@ -1670,7 +1667,7 @@ let cloudBookmarkNoticeTimer;
 function cloudBookmarkNotice(message) {
   if (!elements.cloudBookmarkStatus || cloudSessionEnded) return;
   window.clearTimeout(cloudBookmarkNoticeTimer);
-  elements.cloudBookmarkStatus.textContent = message;
+  elements.cloudBookmarkStatus.textContent = t(message);
   cloudBookmarkNoticeTimer = window.setTimeout(() => {
     elements.cloudBookmarkStatus.textContent = "";
   }, 5000);
@@ -1718,6 +1715,7 @@ function showCloudSignIn() {
   window.clearTimeout(historySearchTimer);
   state.historyRequestId++;
   state.payload = null;
+  brief.refresh();
   latestRows = [];
   latestContext = "";
   state.visibleArticleIds = [];
@@ -1737,10 +1735,10 @@ function showCloudSignIn() {
   const main = document.createElement("main");
   main.className = "cloud-desktop-signed-out";
   const heading = document.createElement("h1");
-  heading.textContent = "Sign in to CG Signal";
+  heading.textContent = t("Sign in to CG Signal");
   const link = document.createElement("a");
   link.href = "/desktop";
-  link.textContent = "Sign in again";
+  link.textContent = t("Sign in again");
   main.append(heading, link);
   document.body.replaceChildren(main);
 }
@@ -1787,4 +1785,12 @@ async function initialize() {
   scheduleBackgroundChecks();
 }
 
+installLanguage(() => {
+  if (state.payload) {
+    renderFeedTime(state.payload);
+    renderSources(state.payload.sources || []);
+    showWarnings(state.payload);
+  }
+  render();
+});
 initialize();

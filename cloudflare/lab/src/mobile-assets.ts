@@ -2,7 +2,11 @@ import mobileHtml from "../../../mobile/site/index.html?raw";
 import mobileCss from "../../../mobile/site/styles.css?raw";
 import app from "../../../mobile/site/app.js?raw";
 import view from "../../../static/mobile-view.mjs?raw";
+import pins from "../../../static/pins.mjs?raw";
 import list from "../../../mobile/site/feed-list.mjs?raw";
+import language from "../../../static/language.mjs?raw";
+import brief from "../../../static/daily-brief.mjs?raw";
+import briefStyles from "../../../static/daily-brief.css?raw";
 import domain from "../../../static/domain.mjs?raw";
 import icon from "../../../static/icon.svg?raw";
 import icon180 from "../../../static/icon-180.png?inline";
@@ -19,10 +23,10 @@ const mobileShell = mobileHtml
     '<link rel="manifest" href="./manifest.json" crossorigin="use-credentials" />')
   .replace('aria-label="CG Signal Mobile home"', 'aria-label="CG Signal private catalog home"')
   .replace('<small>Mobile</small>', '<small>Private</small>')
-  .replace('<div id="notice"', `${bookmarkToastMarkup()}<div id="notice"`)
+  .replace(/<section id="pin-tools"[\s\S]*?<\/section>/, "")
   .replace(/\s*<button id="install-button"[^>]*>[\s\S]*?<\/button>/, "")
   .replace('Older stories stay available on desktop', 'Choose how much of the catalog to show')
-  .replace('On this phone only', 'For this session')
+  .replace('In this browser', 'For this session')
   .replace('Choose which published sources appear on this device. These preferences stay in your browser and are never sent to GitHub or your desktop.',
     'Choose which catalog sources to display in this tab. This does not change collection or remove any articles.')
   .replace(/<section class="mobile-boundary"[\s\S]*?<\/section>/, `
@@ -98,7 +102,9 @@ export const bookmarkToastCss = `
 const js = "text/javascript; charset=utf-8";
 const textAssets = new Map<string, [string, string]>([
   ["/", ["text/html; charset=utf-8", shell]], ["/styles.css", ["text/css; charset=utf-8", mobileCss + privateCss + bookmarkToastCss]],
-  ["/app.js", [js, app]], ["/mobile-view.mjs", [js, view]], ["/feed-list.mjs", [js, list]], ["/domain.mjs", [js, domain]],
+  ["/language.mjs", [js, language]],
+  ["/daily-brief.mjs", [js, brief]], ["/daily-brief.css", ["text/css; charset=utf-8", briefStyles]],
+  ["/app.js", [js, app]], ["/mobile-view.mjs", [js, view]], ["/feed-list.mjs", [js, list]], ["/pins.mjs", [js, pins]], ["/domain.mjs", [js, domain]],
   ["/manifest.json", ["application/manifest+json; charset=utf-8", manifest()]], ["/icon.svg", ["image/svg+xml", icon]],
 ]);
 const images = new Map([["/icon-180.png", icon180], ["/icon-192.png", icon192], ["/icon-512.png", icon512]]);

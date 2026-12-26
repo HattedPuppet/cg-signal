@@ -154,6 +154,20 @@ test("desktop dashboard serves and persists the fixture workflow", async ({ page
   await page.locator("#search-input").fill("Unreal");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("Unreal Engine Rendering Techniques");
+  await page.locator("[data-language-toggle]").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.locator("#search-input")).toHaveValue("Unreal");
+  await expect(page.locator("[data-open-brief]")).toHaveText("今日の要点");
+  await expect(cards.first()).toContainText("レンダリング・シェーダー");
+  await expect(cards.first()).toContainText("Unreal Engine Rendering Techniques");
+  await page.locator("[data-language-toggle]").click();
+  await page.locator("[data-open-brief]").click();
+  const brief = page.getByRole("dialog", { name: "Daily brief" });
+  await expect(brief.locator(".brief-story")).toHaveCount(2);
+  await expect(brief).toContainText("Blender Lighting Workflow");
+  await page.keyboard.press("Escape");
+  await expect(brief).toBeHidden();
+  await expect(page.locator("#search-input")).toHaveValue("Unreal");
   await page.locator("#search-input").fill("");
   await expect(cards).toHaveCount(2);
 
@@ -171,6 +185,19 @@ test("desktop dashboard serves and persists the fixture workflow", async ({ page
   await expect(page.locator("#stories")).toHaveAttribute("aria-busy", "false");
   await expect(page.locator('[data-id="smoke-blender-article"]')).toContainText("Blender Lighting Workflow");
   await expect(page.locator('textarea[data-note-id="smoke-blender-article"]')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('[data-save-id="smoke-blender-article"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-open-brief]")).toBeEnabled();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.locator("#search-input").focus();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.locator("#search-input").blur();
+    await page.locator("[data-open-brief]").click();
+    await expect(brief).toBeVisible();
+    expect(await brief.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+  }
   await expectCleanBrowser(guards);
 });
 
@@ -820,8 +847,195 @@ test("mobile feed survives an offline reload through its service worker", async 
   }
 });
 
+test("public brief adapts to phone and wide screens, respects source settings and preserves the feed", async ({ page }) => {
+  const guards = await installBrowserGuards(page);
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.addInitScript(() => localStorage.setItem("cg-signal-mobile:disabled-sources", '["smoke-unreal-source"]'));
+  await page.goto(fixtureUrls.mobile_url);
+  await expect(page.locator("#brief-preview")).toBeHidden();
+  await page.locator('[data-lane="Industry"]').click();
+  const launch = page.locator(".bottom-nav [data-open-brief]");
+  await launch.click();
+  const dialog = page.getByRole("dialog", { name: "Daily brief" });
+  await expect(dialog.locator(".brief-story")).toHaveCount(1);
+  await expect(dialog).toContainText("JST");
+  await expect(dialog).toContainText("Blender Lighting Workflow");
+  await expect(dialog).not.toContainText("Unreal");
+  await dialog.getByRole("button", { name: "Yesterday" }).click();
+  await expect(dialog.locator('[data-period="yesterday"]')).toHaveAttribute("aria-pressed", "true");
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(launch).toBeFocused();
+  await expect(page.locator('[data-lane="Industry"]')).toHaveAttribute("aria-pressed", "true");
+  for (const width of [320, 768, 1000, 1366]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.locator("#brief-preview .brief-link")).toHaveCount(width < 1000 ? 0 : 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.locator(".brief-panel [data-open-brief]").click();
+  await expect(dialog.locator('[data-period="day"]')).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Close daily brief" }).click();
+  await expect(dialog).toBeHidden();
+  await expectCleanBrowser(guards);
+});
+
+test("the Japanese link, remembered language and in-place toggle keep original stories and pins", async ({ browser }) => {
+  const context = await browser.newContext({ ...PIXEL_7, viewport: { width: 320, height: 690 },
+    locale: "en-US", serviceWorkers: "block" });
+  try {
+    const page = await context.newPage();
+    const guards = await installBrowserGuards(page);
+    const url = fixtureUrls.mobile_url;
+    const payload = await (await page.request.get(url + "feed.json")).json();
+    const article = payload.articles.find(row => row.id === "smoke-unreal-article");
+    const tip = { id: article.id, quote: "real-time scenes", ja: "Unreal Engineでリアルタイム描画の手順を試せます。",
+      en: "Follow the rendering workflow for a real-time scene." };
+    payload.reading_tips = [tip];
+    await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await page.goto(url + "?lang=ja");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+    const button = page.locator("[data-language-toggle]");
+    const pin = page.locator('[data-pin-id="smoke-unreal-article"]');
+    const launch = page.locator(".bottom-nav [data-open-brief]");
+    await expect(button).toHaveText("English");
+    await page.locator('[data-lane="Tech & Development"]').click();
+    await pin.click();
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await launch.click();
+    const dialog = page.locator("#daily-brief");
+    await expect(dialog).toHaveAccessibleName("今日の要点");
+    await expect(dialog.locator(".brief-story").first()).toContainText("AI要約");
+    await expect(dialog.getByRole("link", { name: tip.ja })).toHaveAttribute("href", article.url);
+    await expect(dialog.getByText(article.title, { exact: true })).toBeHidden();
+    await dialog.locator("summary").click();
+    await expect(dialog.getByText(article.title, { exact: true })).toBeVisible();
+    await dialog.locator(".brief-close").click();
+    await page.goto(url);
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('[data-lane="Tech & Development"]')).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => { window.sameDocument = true; });
+    await button.click();
+    expect(await page.evaluate(() => window.sameDocument)).toBe(true);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
+    await expect(pin).toHaveAccessibleName("Unpin " + article.title);
+    await launch.click();
+    await expect(dialog.getByRole("link", { name: tip.en })).toHaveAttribute("href", article.url);
+    await dialog.locator(".brief-close").click();
+    await button.click();
+    await page.locator('[data-view="pinned"]').click();
+    await expect(page.locator("#backup-pins")).toHaveText("バックアップ");
+    await expect(page.locator("#restore-pins")).toHaveText("復元");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expectCleanBrowser(guards);
+  } finally {
+    await context.close();
+  }
+});
+
 test.describe("mobile pinned links", () => {
   test.use({ ...PIXEL_7, serviceWorkers: "block" });
+
+  test("backup restores across browsers after feed rollover and can be read without a feed", async ({ page, browser }) => {
+    const guards = await installBrowserGuards(page);
+    const url = fixtureUrls.mobile_url;
+    await page.goto(url);
+    await page.locator('[data-pin-id="smoke-blender-article"]').click();
+    await page.locator('[data-view="pinned"]').click();
+    const download = page.waitForEvent("download");
+    await page.locator("#backup-pins").click();
+    const path = await (await download).path();
+    const second = await browser.newPage({ serviceWorkers: "block" });
+    try {
+      const nextGuards = await installBrowserGuards(second);
+      const payload = await (await page.request.get(url + "feed.json")).json();
+      payload.articles = payload.articles.filter(row => row.id !== "smoke-blender-article");
+      let offline = false;
+      await second.route("**/feed.json", route => offline ? route.abort() : route.fulfill({ json: payload }));
+      await second.goto(url);
+      await second.locator('[data-pin-id="smoke-unreal-article"]').click();
+      await second.locator('[data-view="pinned"]').click();
+      const restore = second.locator("#pin-file");
+      const result = second.locator("#pin-result");
+      await restore.setInputFiles(path);
+      await expect(result).toContainText("Added 1 pin.");
+      await restore.setInputFiles(path);
+      await expect(result).toContainText("Added 0 pins.");
+      await restore.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from("{") });
+      await expect(result).toContainText("unchanged");
+      await expect(second.locator("#pinned-total")).toHaveText("2");
+      offline = true;
+      await second.evaluate(() => localStorage.removeItem("cg-signal-mobile:last-feed"));
+      await second.reload();
+      await expect(second.locator("#update-status")).toContainText("local pins only");
+      await expect(second.locator("#story-list h3")).toHaveCount(2);
+      await expect(second.locator("#story-list").getByRole("link", { name: "Blender Lighting Workflow" }))
+        .toHaveAttribute("href", "https://example.test/articles/blender-lighting");
+      await expect(second.locator("#backup-pins")).toBeEnabled();
+      await expect(second.locator(".bottom-nav [data-open-brief]")).toBeDisabled();
+      await expectCleanBrowser(nextGuards);
+    } finally {
+      await second.close();
+    }
+    await expectCleanBrowser(guards);
+  });
+
+  test("an additional pin never evicts the oldest ID", async ({ page }) => {
+    const guards = await installBrowserGuards(page);
+    const ids = ["smoke-unreal-article", ...Array.from({ length: 1499 }, (_, i) => "saved-" + i)];
+    await page.addInitScript(ids => localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify(ids)), ids);
+    await page.goto(fixtureUrls.mobile_url);
+    await page.locator('[data-pin-id="smoke-blender-article"]').click();
+    await expect(page.locator("#notice")).toContainText("1,500");
+    await expect(page.locator("#bookmark-toast")).toContainText("1,500");
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pinned")))).toEqual(ids);
+    await page.locator('[data-pin-id="smoke-unreal-article"]').click();
+    await page.locator('[data-pin-id="smoke-blender-article"]').click();
+    await expect(page.locator('[data-pin-id="smoke-blender-article"]')).toHaveAttribute("aria-pressed", "true");
+    await expectCleanBrowser(guards);
+  });
+
+  test("two tabs keep each other's pins and refuse to overwrite unreadable storage", async ({ page, context }) => {
+    const guards = await installBrowserGuards(page);
+    const tab = await context.newPage();
+    await Promise.all([page.goto(fixtureUrls.mobile_url), tab.goto(fixtureUrls.mobile_url)]);
+    await page.locator('[data-pin-id="smoke-blender-article"]').click();
+    await expect(tab.locator("#pinned-total")).toHaveText("1");
+    await tab.locator('[data-pin-id="smoke-unreal-article"]').click();
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    await tab.evaluate(() => localStorage.setItem("cg-signal-mobile:pinned", "[broken"));
+    await expect(page.locator("#notice")).toContainText("Could not read stored pins");
+    await page.locator('[data-pin-id="smoke-unreal-article"]').click();
+    expect(await page.evaluate(() => localStorage.getItem("cg-signal-mobile:pinned"))).toBe("[broken");
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    await expectCleanBrowser(guards);
+  });
+
+  test("an interrupted restore leaves the old IDs and links intact", async ({ page }) => {
+    const guards = await installBrowserGuards(page);
+    await page.goto(fixtureUrls.mobile_url);
+    await page.locator('[data-pin-id="smoke-blender-article"]').click();
+    await page.locator('[data-view="pinned"]').click();
+    const snapshot = () => page.evaluate(() => [localStorage.getItem("cg-signal-mobile:pinned"),
+      localStorage.getItem("cg-signal-mobile:pin-links")]);
+    const before = await snapshot();
+    await page.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "cg-signal-mobile:pinned") throw new DOMException("Full", "QuotaExceededError");
+        return set.call(this, key, value);
+      };
+    });
+    const ids = { kind: "cg-signal-legacy-saved", version: 1, article_ids: ["smoke-unreal-article"] };
+    await page.locator("#pin-file").setInputFiles({
+      name: "pins.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(ids)),
+    });
+    await expect(page.locator("#pin-result")).toContainText("Could not store");
+    expect(await snapshot()).toEqual(before);
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await expectCleanBrowser(guards);
+  });
 
   test("warns if a link cannot be stored and keeps the ID and in-tab export", async ({ page }) => {
     await page.addInitScript(() => {

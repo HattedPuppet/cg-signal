@@ -1,0 +1,82 @@
+body:has(.daily-brief[open]) { overflow: hidden; }
+.daily-brief {
+  --brief-muted: var(--ink-muted, var(--muted, #60665f));
+  width: min(640px, calc(100vw - 32px));
+  max-width: none;
+  max-height: 88vh;
+  max-height: 88dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 80px rgba(0,0,0,.28);
+  font: 15px/1.5 var(--font-ui);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.daily-brief::backdrop { background: rgb(9 15 12 / 66%); }
+.brief-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 16px 24px;
+  background: #161a16;
+  color: #fff;
+}
+.brief-title-row, .brief-period, .brief-overview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brief-title-row, .brief-overview { justify-content: space-between; }
+.brief-title-row h2 {
+  margin: 0;
+  font: 400 30px/1.2 var(--font-display);
+  letter-spacing: -.03em;
+}
+.brief-head button {
+  min-height: 38px;
+  padding: 5px 14px;
+  border: 1px solid #5e665b;
+  border-radius: 24px;
+  background: transparent;
+  color: white;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.brief-head button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.brief-head .brief-close { width: 40px; height: 40px; padding: 0; font-size: 24px; line-height: 1; }
+.brief-period { margin-top: 12px; }
+.brief-period [aria-pressed="true"] { color: #161a16; background: var(--acid); border-color: var(--acid); }
+.brief-body { padding: 18px 24px 24px; }
+.brief-overview { flex-wrap: wrap; gap: 6px; margin-bottom: 14px; font-size: 13px; color: var(--brief-muted); }
+.brief-overview strong { color: var(--ink); }
+.brief-focus { width: 100%; margin: 4px 0 0; color: var(--ink); font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.brief-story { padding: 14px 0; border-top: 1px solid var(--line); }
+.brief-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--brief-muted); font-size: 12px; }
+.brief-meta strong { display: inline-flex; gap: 6px; align-items: center; flex: none; color: var(--ink); }
+.brief-meta strong::before { content: ""; width: 8px; height: 8px; background: #759921; border-radius: 50%; }
+.brief-meta .brief-industry::before { background: #5688dd; }
+.brief-meta .brief-business::before { background: #d76246; }
+.brief-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brief-meta small { flex: none; margin-left: auto; font-size: 11px; }
+.brief-link { color: inherit; font-weight: 500; line-height: 1.6; text-decoration: none; overflow-wrap: anywhere; }
+.brief-link:hover, .brief-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.brief-arrow { color: var(--brief-muted); font-size: 1.05em; white-space: nowrap; }
+.brief-originals { border-top: 1px solid var(--line); font-size: 14px; }
+.brief-originals summary { padding: 12px 0; font-weight: 650; cursor: pointer; }
+.brief-originals a { display: block; margin-bottom: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.brief-empty { margin: 6px 0 14px; font-size: 14px; }
+.brief-updated { display: block; color: var(--brief-muted); font-size: 12px; }
+@media (max-width: 720px) {
+  .daily-brief { width: calc(100vw - 16px); max-height: 92dvh; border-radius: 16px; }
+  .brief-head, .brief-body { padding: 14px; }
+  .brief-title-row h2 { font-size: 26px; }
+  .brief-overview { font-size: 12px; }
+  .brief-story { padding: 11px 0; }
+  .brief-period { gap: 5px; }
+  .brief-period button { flex: auto; font-size: 12px; padding: 6px; min-height: 42px; }
+}

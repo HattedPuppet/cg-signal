@@ -407,7 +407,7 @@ test("the reused mobile shell and its D1 feed are private, including script and 
   const candidate = await createRuntime({ PRIVATE_PHONE_VIEW: "1" });
   const target = candidate.runtime;
   try {
-    for (const path of ["/", "/app.js", "/styles.css", "/domain.mjs", "/feed-list.mjs", "/mobile-view.mjs", "/icon-192.png", "/manifest.json", "/feed.json"]) {
+    for (const path of ["/", "/app.js", "/styles.css", "/domain.mjs", "/feed-list.mjs", "/mobile-view.mjs", "/language.mjs", "/daily-brief.mjs", "/daily-brief.css", "/pins.mjs", "/icon-192.png", "/manifest.json", "/feed.json"]) {
       await request(path, undefined, { status: 401, target });
       await request(path, collector, { status: 401, target });
     }
@@ -663,7 +663,7 @@ test("prepared public snapshot preserves article metadata, briefing, and protect
     await save(batches[0].records[0]);
     await save(archived);
     assert.equal((await request("/api/v1/saved/feed", reader, { target })).articles.length, 2);
-    for (const path of ["/desktop", "/desktop/", "/desktop/app.js", "/desktop/cloud-dashboard.mjs", "/desktop/domain.mjs", "/desktop/styles.css"]) {
+    for (const path of ["/desktop", "/desktop/", "/desktop/app.js", "/desktop/cloud-dashboard.mjs", "/desktop/domain.mjs", "/desktop/styles.css", "/desktop/language.mjs", "/desktop/daily-brief.mjs", "/desktop/daily-brief.css"]) {
       await request(path, undefined, { status: 401, target });
       await request(path, collector, { status: 401, target });
       const res = await target.dispatchFetch(`${origin}${path}`, { headers: { "Cf-Access-Jwt-Assertion": reader } });
