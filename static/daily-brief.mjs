@@ -20,6 +20,16 @@ const promotion = /(?:%|％)\s*(?:オフ|OFF)|セール(?:中|開催|情報|対�
 const filler = /^(?:https?:|続きを読む|Read more\b|[」』]|本[記事稿]+では|今回は|ここでは|この記事では|詳しくは|詳しく見て|左が|右が|画像は|上図|下図)|SNSでは.*声が|なんと|盛り上がり|見逃せない|お見逃しなく|ご覧ください|乞うご期待|公式映像を.*編集|詳細は.*記事|話題となって|ぜひ|learn more\b|find out more|check (?:it|them) out|shared some details/iu;
 const comparable = s => clean(s).normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 
+// feeds.py stores 900 Unicode code points. At that boundary a condition
+// can be missing even if the tail looks like a complete RSS description.
+function summaryOf(article) {
+  const raw = String(article.summary || "");
+  const text = clean(raw);
+  if ([...raw].length < 900 || /[。！？!?]$|(?<!\.)\.$/u.test(text)) return text;
+  const parts = text.split(/(?<=[。！？])(?![』」])|(?<=[.!?])(?=\s)/u);
+  return parts.slice(0, -1).join("").trim();
+}
+
 // A concrete constraint, measured result or production change is valuable
 // regardless of whether a model or the original publisher wrote the sentence.
 function detailScore(text) {
@@ -32,7 +42,7 @@ function detailScore(text) {
 export function briefExcerpt(article) {
   if (article.cluster_size > 1 || article.related?.length) return "";
   const headline = clean(article.title);
-  const summary = clean(article.summary);
+  const summary = summaryOf(article);
   if (!summary || headline.includes(summary) || summary === article.source ||
       (summary.length < 30 && summary.startsWith(article.source + "-"))) return "";
   const rest = (summary.startsWith(headline) ? summary.slice(headline.length) : summary)
@@ -63,7 +73,7 @@ function hasEvidence(article, ref) {
   if (!article || article.cluster_size > 1 || article.related?.length || article.ai_grouped_into || article.ai_group_lead) return false;
   const quote = ref?.quote;
   return typeof quote === "string" && quote.trim().length >= 8 && quote.length <= 100 &&
-    clean(article.summary).includes(quote) && !comparable(article.title).includes(comparable(quote));
+    summaryOf(article).includes(quote) && !comparable(article.title).includes(comparable(quote));
 }
 
 function supportedText(note, articles) {
@@ -230,7 +240,7 @@ function sharedTask(stories) {
     if (article.lane !== TECH || promotion.test(article.title)) continue;
     const name = nameOf(article);
     if (!name || name.length > 24) continue;
-    const summary = article.cluster_size > 1 || article.related?.length ? "" : clean(article.summary);
+    const summary = article.cluster_size > 1 || article.related?.length ? "" : summaryOf(article);
     if (/(動画|映像)から.{0,40}3D|(?:from|using) (?:a |single[- ])?video/iu.test(summary)) {
       if (/動物|四足|quadruped/iu.test(summary) && /3Dモーションを復元|骨格として取り出|3D motion/iu.test(summary)) {
         include(footage, name, article, "animal motion recovery", "動物の動きの復元");

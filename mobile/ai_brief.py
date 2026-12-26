@@ -46,7 +46,13 @@ def full_evidence(row: dict) -> dict:
     # can verify a cached quote anywhere in the same current public summary.
     info = evidence_for(row)
     if info["excerpt"]:
-        info["excerpt"] = " ".join(row["summary"].split())
+        raw = row["summary"]
+        text = " ".join(raw.split())
+        # feeds.py stores only the first 900 Unicode code points. Do not
+        # send or validate a trailing clause with an unknown continuation.
+        if len(raw) >= 900 and not re.search(r"[。！？!?]$|(?<!\.)\.$", text):
+            text = "".join(re.split(r"(?<=[。！？])(?![』」])|(?<=[.!?])(?=\s)", text)[:-1]).strip()
+        info["excerpt"] = text
     return info
 
 

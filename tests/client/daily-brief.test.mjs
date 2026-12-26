@@ -166,6 +166,21 @@ test("excerpts preserve the original language, skip boilerplate and avoid other 
     "WindowsとLinuxに対応しています。");
 });
 
+test("the collector's 900-code-point boundary never drops the end of a condition", () => {
+  for (const [first, tail] of [
+    ["動作環境はWindowsとLinuxです。", "試作ツールはすべての環境で商用利用が可能"],
+    ["Windows and Linux are supported.", "Commercial use is allowed without a license"],
+  ]) {
+    const summary = first + " " + "🎬".repeat(897 - [...first + tail].length) + "。 " + tail;
+    assert.equal([...summary].length, 900);
+    const article = story("cap", { summary });
+    const tip = { id: article.id, en: "This app allows commercial use.", quote: tail };
+    assert.equal(briefExcerpt(article), first);
+    assert.equal(dailyBrief([article], { now, tips: [tip] }).picks[0].ai, false);
+    assert.equal(briefExcerpt({ ...article, summary: tail }), tail);
+  }
+});
+
 test("notes need evidence beyond the headline, and disappear with hidden, stale or revised articles", () => {
   const article = story("tool", { title: "Particle tool released", summary: "It runs entirely on one NVIDIA GPU." });
   const tip = { id: article.id, en: "Simulate on a single NVIDIA GPU.", ja: "GPUのみで動作します。", quote: "one NVIDIA GPU" };

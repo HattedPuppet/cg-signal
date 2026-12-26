@@ -48,6 +48,17 @@ class ReadingTipsTests(unittest.TestCase):
         selected = brief.candidates(release(*pool), NOW)
         self.assertEqual([row["id"] for row, _ in selected], ["28", "26", "24", "22", "20", "29", "27", "25"])
 
+    def test_clipped_collector_tail_cannot_support_a_fresh_or_cached_note(self):
+        for first, tail in [("動作環境はWindowsとLinuxです。", "試作ツールはすべての環境で商用利用が可能"),
+                            ("Windows and Linux are supported.", "Commercial use is allowed without a license")]:
+            summary = first + " " + "🎬" * (897 - len(first + tail)) + "。 " + tail
+            self.assertEqual(len(summary), 900)
+            info = brief.full_evidence(story(summary=summary))
+            self.assertIn(first, info["excerpt"])
+            self.assertNotIn(tail, brief.evidence_window(info))
+            self.assertFalse(brief.validated_tip({**TIP, "quote": tail}, info))
+            self.assertEqual(brief.full_evidence(story(summary=tail))["excerpt"], tail)
+
     def test_window_finds_specific_later_evidence_without_expanding_the_request(self):
         intro = "This release includes a new demo scene for artists. " * 8
         result = "A single RTX 4090 renders the sequence at 60 fps without a cache."
