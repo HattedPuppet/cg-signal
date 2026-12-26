@@ -55,3 +55,84 @@ test("malformed local pairing data or code does not issue requests", async () =>
   await assert.rejects(exchange({ joinKey: "bad", read: () => pins(["a"]), fetcher }), /invalid/);
   assert.equal(calls, 0);
 });
+
+function snapshotServer() {
+  let revision = "new", bytes;
+  return async (url, { headers, body }) => {
+    const expected = headers["X-Pin-Version"];
+    if (url.endsWith("/write")) {
+      if (expected !== revision) return new Response(null, { status: 409 });
+      bytes = body.slice();
+      revision = crypto.randomUUID();
+      return new Response(null, { status: 204, headers: { "X-Pin-Version": revision } });
+    }
+    assert.ok(url.endsWith("/read"));
+    return new Response(expected === revision ? null : bytes, {
+      status: expected === revision ? 204 : 200, headers: { "X-Pin-Version": revision },
+    });
+  };
+}
+
+function device(ids, server) {
+  const view = { file: pins(ids), json: null };
+  view.sync = (fetcher = server, joinKey) => exchange({
+    session: readSession(view.json), joinKey, fetcher,
+    read: () => structuredClone(view.file),
+    checkpoint(session) { view.json = JSON.stringify(session); },
+    commit(session, file) { view.json = JSON.stringify(session); view.file = file; },
+  });
+  return view;
+}
+
+test("an offline undo survives a lost acknowledgement, reload and retry in either direction", async () => {
+  for (const original of [[], ["a"]]) {
+    const server = snapshotServer();
+    const a = device(original, server);
+    const key = (await a.sync()).key;
+    a.file = pins(original.length ? [] : ["a"]);
+    await assert.rejects(a.sync(async (url, request) => {
+      const response = await server(url, request);
+      if (url.endsWith("/write")) throw new Error("response lost");
+      return response;
+    }), /response lost/);
+    assert.deepEqual(readSession(a.json).pending, ["a"]);
+    const reloaded = device(original, server);
+    reloaded.json = a.json;
+    await reloaded.sync();
+    assert.deepEqual(reloaded.file.article_ids, original);
+    assert.equal(readSession(reloaded.json).pending, undefined);
+    const b = device([], server);
+    await b.sync(server, key);
+    assert.deepEqual(b.file.article_ids, original);
+  }
+});
+
+test("a change between claiming an invite and the first combined write retries with the same group key", async () => {
+  const server = snapshotServer();
+  const a = device(["a"], server), b = device(["b"], server);
+  const key = (await a.sync()).key;
+  let conflict = true;
+  await b.sync(async (url, init) => {
+    if (url.endsWith("/write") && conflict) {
+      conflict = false;
+      a.file = pins(["a", "c"]);
+      await a.sync();
+    }
+    return server(url, init);
+  }, key);
+  assert.deepEqual(b.file.article_ids.sort(), ["a", "b", "c"]);
+});
+
+test("a stalled response body cannot hold the sync lock beyond the request deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { promise, resolve } = Promise.withResolvers();
+  const task = claim("ABCD-EFGH-JKLM-NPQR-STUV", async (_, { signal }) => {
+    resolve(signal);
+    return new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(4)); } }));
+  });
+  const signal = await promise;
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(12_001);
+  await assert.rejects(task, /network/);
+  assert.equal(signal.aborted, true);
+});

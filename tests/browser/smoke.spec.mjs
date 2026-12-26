@@ -1033,11 +1033,20 @@ test("optional pairing combines phone and desktop pins and propagates a removal 
     await mobile.locator("[data-language-toggle]").click();
     await expect(mobile.locator("#sync-state")).toHaveText("Auto-sync on");
     expect(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await mobile.locator("#sync-create").click();
+    await expect(mobile.locator("#sync-code")).toBeVisible();
+    await mobile.route("**/v1/cancel", route => route.abort("internetdisconnected"));
     mobile.once("dialog", dialog => dialog.accept());
     await mobile.locator("#sync-leave").click();
     await expect(mobile.locator("#sync-state")).toHaveText("This browser only");
     await expect(mobile.locator("#pinned-total")).toHaveText("1");
     expect(await mobile.evaluate(() => localStorage.getItem("cg-signal-mobile:pin-sync-v1"))).toBeNull();
+    await expect(mobile.locator("#sync-message")).toContainText("code may still work");
+    const before = requests.length;
+    await mobile.evaluate(() => window.dispatchEvent(new Event("online")));
+    await mobile.reload();
+    await expect(mobile.locator("#pinned-total")).toHaveText("1");
+    expect(requests.length).toBe(before);
     for (const { body } of requests) {
       expect(body?.toString("utf8") || "").not.toContain("smoke-");
       expect(body?.toString("utf8") || "").not.toContain(code);

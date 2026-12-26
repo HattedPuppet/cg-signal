@@ -48,12 +48,15 @@ export function installPairing({ readPins, savePins }) {
     el("leave").hidden = !linked;
     el("invite").hidden = !invite;
     el("code").textContent = invite;
-    for (const button of root.querySelectorAll("button")) button.disabled = busy;
+    for (const button of root.querySelectorAll("button")) button.disabled = busy && button !== el("leave");
     el("message").textContent = reason ? problem(reason) :
       message === "copied" ? t("Code copied.", "コードをコピーしました。") :
       message === "copy" ? t("Select and copy the code above.", "上のコードを選択してコピーしてください。") :
       message === "used" ? t("Code used. Checking for changes.", "コードが使用されました。ピンを確認しています。") :
       message === "timeout" ? t("Code expired. Create a new one.", "期限切れです。コードを再発行してください。") :
+      message === "left" ? t("Disconnected. Pins are still saved here.", "同期を解除しました。ピンはこの端末に残っています。") :
+      message === "left-code" ? t("Disconnected locally. The code may still work for up to 10 minutes after issue.",
+        "この端末の同期を解除しました。発行したコードは発行後10分まで有効な場合があります。") :
       linked && lastSuccess ? t("Last sync ", "最終同期 ") + new Date(lastSuccess).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   }
 
@@ -80,19 +83,25 @@ export function installPairing({ readPins, savePins }) {
     if (result === "used") changed();
   }
 
+  // Local opt-out never depends on a lock or a reply from the relay.
+  function disconnect() {
+    const oldCode = invite;
+    try { localStorage.removeItem(SESSION); }
+    catch { reason = "local"; paint(); return; }
+    clearInvite();
+    clearTimeout(debounce);
+    queued = false;
+    lastSuccess = 0;
+    reason = "";
+    message = oldCode ? "left-code" : "left";
+    paint();
+    if (oldCode) void cancelOffer(oldCode).then(() => {
+      if (!linked && message === "left-code") { message = "left"; paint(); }
+    }).catch(() => { /* the code will expire independently */ });
+  }
+
   async function sync(mode) {
     let original = state();
-    if (mode === "disconnect") {
-      if (invite) {
-        try { await cancelOffer(invite); } catch (error) {
-          if (error.message !== "code") throw error;
-        }
-      }
-      clearInvite();
-      if (state() === original) localStorage.removeItem(SESSION);
-      lastSuccess = 0;
-      return;
-    }
     if (mode === "cancel") {
       try { await cancelOffer(invite); }
       catch (error) { if (error.message !== "code") throw error; }
@@ -111,6 +120,12 @@ export function installPairing({ readPins, savePins }) {
     read();
     const joinKey = mode === "join" ? await claim(el("input").value) : undefined;
     const next = await exchange({ session, joinKey, read,
+      checkpoint(value) {
+        if (state() !== original) throw new SyncError("local");
+        const saved = JSON.stringify(value);
+        try { localStorage.setItem(SESSION, saved); } catch { throw new SyncError("local"); }
+        original = saved;
+      },
       commit(next, file) {
         const data = JSON.stringify(next);
         if (state() !== original || !savePins(file, SESSION, data)) throw new SyncError("local");
@@ -120,9 +135,14 @@ export function installPairing({ readPins, savePins }) {
     lastSuccess = Date.now();
     if (mode === "join") el("input").value = "";
     if (mode === "create") {
-      invite = await offer(next.key);
+      const code = await offer(next.key);
+      if (state() !== original) {
+        void cancelOffer(code).catch(() => {});
+        return;
+      }
+      invite = code;
       expires = Date.now() + 600_000;
-      timer = setTimeout(() => watch(invite), 5_000);
+      timer = setTimeout(() => watch(code), 5_000);
     }
   }
 
@@ -137,10 +157,16 @@ export function installPairing({ readPins, savePins }) {
       else await work();
       reason = "";
     } catch (error) {
-      reason = error instanceof SyncError ? error.message : "network";
+      if (message !== "left" && message !== "left-code") {
+        reason = error instanceof SyncError ? error.message : "network";
+      }
     } finally {
       busy = false;
       paint();
+      if (mode === "join" && linked && !reason) {
+        root.querySelector("summary").focus({ preventScroll: true });
+        root.scrollIntoView({ block: "center" });
+      }
       if (queued) {
         queued = false;
         changed();
@@ -174,7 +200,7 @@ export function installPairing({ readPins, savePins }) {
   el("retry").addEventListener("click", () => run());
   el("leave").addEventListener("click", () => {
     if (confirm(t("Stop syncing in this browser? Its pins will stay here. Other devices will keep syncing.",
-      "このブラウザの同期を解除しますか？ ピンは手元に残り、ほかの端末の同期は続きます。"))) run("disconnect");
+      "このブラウザの同期を解除しますか？ ピンは手元に残り、ほかの端末の同期は続きます。"))) disconnect();
   });
 
   window.addEventListener("storage", event => {

@@ -33,8 +33,7 @@ async function seal(key, bytes) {
   return wire;
 }
 
-async function open(key, response) {
-  const wire = new Uint8Array(await response.arrayBuffer());
+async function open(key, { wire }) {
   if (wire.length < 29 || wire.length > LIMIT) throw new SyncError("invalid");
   try {
     const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv: wire.slice(0, 12) }, key, wire.slice(12));
@@ -44,8 +43,14 @@ async function open(key, response) {
 
 async function send(fetcher, route, token, { body, version } = {}) {
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 12_000);
-  try {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new SyncError("network"));
+    }, 12_000);
+  });
+  async function transfer() {
     const headers = { Authorization: "Bearer " + token };
     if (version) headers["X-Pin-Version"] = version;
     if (body) headers["Content-Type"] = "application/octet-stream";
@@ -55,9 +60,15 @@ async function send(fetcher, route, token, { body, version } = {}) {
     });
     if (response.status === 404) throw new SyncError(route === "read" ? "expired" : "code");
     if (response.status === 409) throw new SyncError("conflict");
-    if (!response.ok) throw new SyncError("network");
-    return response;
-  } finally { clearTimeout(deadline); }
+    if (response.status !== 200 && response.status !== 204) throw new SyncError("network");
+    if (Number(response.headers.get("Content-Length")) > LIMIT) throw new SyncError("invalid");
+    // Fetch can resolve when only headers have arrived. Keep the same
+    // deadline through the body read to release the tab's lock on stalls.
+    const wire = new Uint8Array(await response.arrayBuffer());
+    return { status: response.status, headers: response.headers, wire };
+  }
+  try { return await Promise.race([transfer(), deadline]); }
+  finally { clearTimeout(timer); }
 }
 
 function rawKey(encoded) {
@@ -106,16 +117,16 @@ function checked(file) {
 
 // Apply only this device's changes since the last successful sync. On a
 // first pairing the baseline is empty, so both collections are preserved.
-export function reconcile(base, local, remote) {
+export function reconcile(base, local, remote, pending = []) {
   const current = checked(local);
   const { pinned, links } = checked(remote);
-  const prior = new Set(base);
-  for (const id of prior) if (!current.pinned.has(id)) {
+  const prior = new Set(base), uncertain = new Set(pending);
+  for (const id of new Set([...prior, ...uncertain])) if (!current.pinned.has(id)) {
     pinned.delete(id);
     links.delete(id);
   }
   for (const id of current.pinned) {
-    if (!prior.has(id)) pinned.add(id);
+    if (uncertain.has(id) || !prior.has(id)) pinned.add(id);
     if (pinned.has(id) && !links.has(id) && current.links.has(id)) links.set(id, current.links.get(id));
   }
   if (pinned.size > PIN_LIMIT) throw new SyncError("full");
@@ -130,22 +141,27 @@ function versionOf(response) {
 
 function matches(session, pins) {
   const ids = new Set(pins.article_ids);
-  return session.ids.length === ids.size && session.ids.every(id => ids.has(id)) && session.links === pins.links.length;
+  return !session.pending?.length && session.ids.length === ids.size &&
+    session.ids.every(id => ids.has(id)) && session.links === pins.links.length;
+}
+
+function validIds(ids, limit) {
+  return Array.isArray(ids) && ids.length <= limit && new Set(ids).size === ids.length &&
+    ids.every(id => typeof id === "string" && /^[\w-]{1,200}$/u.test(id));
 }
 
 export function readSession(text) {
   if (text === null) return null;
   let session;
   try { session = JSON.parse(text); } catch { throw new SyncError("invalid"); }
-  if (!session || !uuid.test(session.revision) || !Array.isArray(session.ids) || session.ids.length > PIN_LIMIT ||
-      session.ids.some(id => typeof id !== "string" || !/^[\w-]{1,200}$/u.test(id)) ||
-      new Set(session.ids).size !== session.ids.length || !Number.isInteger(session.links) ||
+  if (!session || !uuid.test(session.revision) || !validIds(session.ids, PIN_LIMIT) ||
+      (session.pending !== undefined && !validIds(session.pending, 2 * PIN_LIMIT)) || !Number.isInteger(session.links) ||
       session.links < 0 || session.links > session.ids.length) throw new SyncError("invalid");
   rawKey(session.key);
   return session;
 }
 
-export async function exchange({ session, joinKey, read, commit, fetcher = fetch }) {
+export async function exchange({ session, joinKey, read, checkpoint, commit, fetcher = fetch }) {
   const key = session?.key ?? joinKey ?? base64url(random(32));
   const vault = await keys(rawKey(key), "snapshot");
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -161,15 +177,25 @@ export async function exchange({ session, joinKey, read, commit, fetcher = fetch
       let remote;
       try { remote = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
       catch { throw new SyncError("invalid"); }
-      merged = reconcile(session?.ids ?? [], before, remote);
+      merged = reconcile(session?.ids ?? [], before, remote, session?.pending);
       upload = JSON.stringify(merged) !== JSON.stringify(remote);
+      if (upload && session) {
+        // After a lost acknowledgement an undo can look identical to the
+        // last confirmed baseline. Record the affected IDs before sending.
+        // Until confirmed, their current local membership is authoritative.
+        const changed = new Set(remote.article_ids);
+        for (const id of merged.article_ids) if (!changed.delete(id)) changed.add(id);
+        session = { ...session, pending: [...changed] };
+        checkpoint(session);
+      }
     }
     if (upload) {
       const body = await seal(vault.key, utf8.encode(JSON.stringify(merged)));
+      read(); // a disconnect or unreadable storage during encryption must stop the write
       try {
         revision = versionOf(await send(fetcher, "write", vault.token, { version: revision, body }));
       } catch (error) {
-        if (error instanceof SyncError && error.message === "conflict" && session) continue;
+        if (error instanceof SyncError && error.message === "conflict" && (session || joinKey)) continue;
         throw error;
       }
     }

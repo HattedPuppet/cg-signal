@@ -119,7 +119,11 @@ untrusted device, disconnect all trusted browsers and create a new group.
 
 On first pairing the two lists are combined. After that only additions and
 removals since the acknowledged set are applied to the current remote copy.
-Writers supply its revision. A conflict rereads and merges before retrying.
+Each paired client records the IDs being changed before sending a write.
+If an acknowledgement goes missing, the latest local choice for those IDs
+survives a reload. Writers supply the revision. A conflict rereads and
+merges before retrying. Disconnect removes the local key even while
+offline. An outstanding code may still be valid until its ten minutes end.
 The active reader checks every minute and on focus, return online or edits.
 An unchanged check returns no snapshot. Missing, unreadable or corrupt
 snapshots and merges above 1,500 IDs or 2 MiB encrypted are never treated as

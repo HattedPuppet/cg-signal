@@ -128,6 +128,7 @@ test("two clients exchange only ciphertext, converge after a conflict and reject
     const view = { data: pinBackup(new Set(ids), new Map()), session: null };
     view.update = (joinKey, transport = fetcher) => exchange({
       session: view.session, joinKey, fetcher: transport, read: () => structuredClone(view.data),
+      checkpoint(session) { view.session = session; },
       commit(session, data) { Object.assign(view, { session, data }); },
     });
     return view;
