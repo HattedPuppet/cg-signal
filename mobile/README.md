@@ -36,7 +36,7 @@ available. Thumbnail enrichment is optional: a timeout or failure publishes
 current articles with available verified images instead of freezing the feed.
 
 The workflow targets a 30-minute refresh interval, not a timing guarantee. The
-app checks for published updates every five minutes while visible, offers a
+app revalidates the public feed every five minutes while visible, offers a
 manual check, and warns once the published snapshot is over 90 minutes old.
 Neither a phone refresh nor the manual button forces an RSS publisher update.
 The service worker marks offline feed responses explicitly; existing pins and
@@ -50,5 +50,11 @@ button. New arrivals are cached immediately but enter the visible list only
 when the reader accepts the new-stories button. That button reflects the active
 filters; publication status still describes the latest downloaded snapshot.
 Tab-scoped session storage retains the view, filters, search, and reading
-anchor across reloads. Pins and source preferences remain in local storage;
-this release does not add syncing or a durable article library.
+anchor across reloads. The public reader remembers the section selected in
+Latest and the publication window between tabs. Tech filters use existing
+story labels and fall back to topic tags. Articles without a match remain in All tech.
+
+The public reader stores up to 1,500 pin IDs and compact link records locally.
+It backfills links for older IDs found in the feed. Links to stories that left
+the feed appear only in Pinned. Users can export links as text or IDs as JSON.
+These records do not include excerpts or images and do not sync across sites.

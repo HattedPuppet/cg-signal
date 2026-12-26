@@ -268,6 +268,38 @@ class ConditionalFeedRequestTests(ServiceTestCase):
         self.assertTrue(result["not_modified"])
         self.assertEqual(result["articles"][0]["id"], "article-1")
 
+    def test_unchanged_feed_is_reloaded_when_a_future_story_becomes_eligible(self):
+        source = {**source_fixture(), "limit": 1}
+        xml = b"""<rss><channel>
+            <item><title>Later</title><link>https://example.com/later</link><pubDate>2026-08-04T01:00:00Z</pubDate></item>
+            <item><title>Next</title><link>https://example.com/next</link><pubDate>2026-08-03T01:00:00Z</pubDate></item>
+            <item><title>Current</title><link>https://example.com/current</link><pubDate>2026-08-03T00:00:00Z</pubDate></item>
+        </channel></rss>"""
+        validators = Message()
+        validators["ETag"] = '"unchanged"'
+        validators["Last-Modified"] = "Mon, 03 Aug 2026 00:00:00 GMT"
+
+        def unchanged_feed(url, *, headers, **kwargs):
+            if "If-None-Match" in headers or "If-Modified-Since" in headers:
+                return SafeHttpResponse(304, validators, b"", url)
+            return SafeHttpResponse(200, validators, xml, url)
+
+        with (
+            mock.patch.object(self.service.http, "get", side_effect=unchanged_feed),
+            mock.patch("cg_signal.feeds.datetime", wraps=datetime) as clock,
+        ):
+            # A story is eligible ten minutes before its publication timestamp.
+            for minute, title, revalidated in [
+                (0, "Current", False), (49, "Current", True),
+                (50, "Next", False), (51, "Next", True),
+            ]:
+                clock.now.return_value = datetime(2026, 8, 3, 0, minute, tzinfo=timezone.utc)
+                cache = self.service.read_feed_source_cache()
+                result = self.service.fetch_source(source, cache.get(source["id"]))
+                self.assertEqual([a["title"] for a in result["articles"]], [title])
+                self.assertEqual(result["not_modified"], revalidated)
+                self.service.update_feed_source_cache(cache, [result])
+
     def test_temporary_failure_reuses_the_last_source_snapshot(self):
         with mock.patch.object(self.service.http, "get", side_effect=SafeHttpError("temporary outage")):
             result = self.service.fetch_source(source_fixture(), self.cache_entry())

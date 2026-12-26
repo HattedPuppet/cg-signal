@@ -327,6 +327,66 @@ async function cardTop(page, id) {
   return page.locator(`[data-article-id="${id}"]`).evaluate((card) => card.getBoundingClientRect().top);
 }
 
+test("one-tap mobile sections, technical filters and remembered start lane work on a narrow phone", async ({ browser }) => {
+  const context = await browser.newContext({ ...PIXEL_7, viewport: { width: 320, height: 700 }, serviceWorkers: "block" });
+  const page = await context.newPage();
+  try {
+    const guards = await installBrowserGuards(page);
+    const url = fixtureUrls.mobile_url;
+    const payload = expandedMobilePayload(await (await page.request.get(url + "feed.json")).json(), 6);
+    const [tutorial, update, paper, news, business, older] = payload.articles;
+    for (const row of payload.articles) row.lane = "Tech & Development";
+    tutorial.story_type = "Tutorials & Breakdowns";
+    update.story_type = "Tools & Updates";
+    paper.topic_tags = ["Research & emerging tech"];
+    news.lane = "Industry";
+    business.lane = "Business";
+    older.published_at = new Date(Date.now() - 25 * 3600_000).toISOString();
+    await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await page.goto(url);
+    const cards = page.locator("#story-list .story-card");
+    const tech = page.locator('[data-lane="Tech & Development"]');
+    const industry = page.locator('[data-lane="Industry"]');
+    const filters = page.locator("#filter-drawer-handle");
+    await expect(filters).toHaveAttribute("aria-expanded", "false");
+    for (const button of [tech, industry]) {
+      await expect(button).toBeInViewport();
+      expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    }
+    await industry.click();
+    await expect(page.locator("#story-list h3")).toHaveText([news.title]);
+    await expect(page.locator("#tech-sections")).toBeHidden();
+    await tech.click();
+    await filters.click();
+    await page.locator('[data-time-window="day"]').click();
+    await filters.click();
+    await expect(cards).toHaveCount(3);
+    for (const [key, row] of [["tutorials", tutorial], ["updates", update], ["research", paper]]) {
+      await page.locator(`[data-section="${key}"]`).click();
+      await expect(page.locator("#story-list h3")).toHaveText([row.title]);
+      await expect(industry.locator("strong")).toHaveText("1");
+    }
+    await page.reload();
+    await expect(page.locator('[data-section="research"]')).toHaveAttribute("aria-pressed", "true");
+    await industry.click();
+    await expect(cards).toHaveCount(1);
+    await tech.click();
+    await expect(cards).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    const freshTab = await context.newPage();
+    await freshTab.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await freshTab.goto(url);
+    await expect(freshTab.locator('[data-lane="Tech & Development"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(freshTab.locator("#story-list .story-card")).toHaveCount(3);
+    await freshTab.close();
+    await page.locator('[data-lane="All"]').click();
+    await expect(cards).toHaveCount(5);
+    await expectCleanBrowser(guards);
+  } finally {
+    await context.close();
+  }
+});
+
 test("mobile incrementally renders compact cards and stages updates without moving the reader", async ({ browser }) => {
   const context = await browser.newContext({ ...PIXEL_7, serviceWorkers: "block" });
   const page = await context.newPage();
@@ -751,4 +811,84 @@ test("mobile feed survives an offline reload through its service worker", async 
   } finally {
     await context.close();
   }
+});
+
+test.describe("mobile pinned links", () => {
+  test.use({ ...PIXEL_7, serviceWorkers: "block" });
+
+  test("warns if a link cannot be stored and keeps the ID and in-tab export", async ({ page }) => {
+    await page.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "cg-signal-mobile:pin-links") throw new DOMException("Full", "QuotaExceededError");
+        return set.call(this, key, value);
+      };
+    });
+    await page.goto(fixtureUrls.mobile_url);
+    await page.locator('[data-pin-id="smoke-blender-article"]').click();
+    await expect(page.locator("#notice")).toContainText("could not save your pins");
+    await expect(page.locator("#export-links")).toBeEnabled();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pinned"))))
+      .toEqual(["smoke-blender-article"]);
+  });
+
+  test("keeps old and new links after rollover without changing Latest or the ID export", async ({ page }) => {
+    const guards = await installBrowserGuards(page);
+    const url = fixtureUrls.mobile_url;
+    const payload = await (await page.request.get(`${url}feed.json`)).json();
+    const [legacy, added] = payload.articles;
+    await page.addInitScript(({ legacy, added }) => {
+      if (localStorage.getItem("cg-signal-mobile:pinned")) return;
+      localStorage.setItem("cg-signal-mobile:pinned", JSON.stringify([legacy.id, "unknown"]));
+      localStorage.setItem("cg-signal-mobile:pin-links", JSON.stringify([
+        { ...added, id: "unknown", url: "javascript:alert(1)" }, null,
+      ]));
+    }, { legacy, added });
+    await page.route("**/feed.json", route => route.fulfill({ json: payload }));
+    await page.goto(url);
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await page.locator(`[data-pin-id="${added.id}"]`).click();
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pin-links")));
+    expect(saved.map(row => row.id)).toEqual([legacy.id, added.id]);
+    expect(saved.every(row => !row.summary && !row.related && !row.image)).toBe(true);
+
+    payload.articles = [{ ...legacy, id: "fresh", title: "New release", url: "https://example.test/fresh" }];
+    payload.sources = payload.sources.filter(source => source.id === legacy.source_id);
+    await page.evaluate(() => localStorage.removeItem("cg-signal-mobile:last-feed"));
+    await page.reload();
+    await expect(page.locator("#story-list h3")).toHaveText(["New release"]);
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+    await page.locator('[data-view="pinned"]').click();
+    await expect(page.locator("#story-list h3")).toHaveCount(2);
+    await expect(page.getByRole("link", { name: added.title })).toHaveAttribute("href", added.url);
+    await page.locator("#filter-drawer-handle").click();
+    await page.locator("#source-manage-button").click();
+    await page.locator(`[data-toggle-source="${added.source_id}"]`).click();
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await expect(page.locator("#story-list h3")).toHaveText([legacy.title]);
+    await page.locator("#enable-all-sources").click();
+    await page.locator(".source-manager-done").click();
+    await expect(page.locator("#pinned-total")).toHaveText("2");
+
+    async function downloadText(button) {
+      const pending = page.waitForEvent("download");
+      await page.locator(button).click();
+      const file = await pending;
+      const { readFile } = await import("node:fs/promises");
+      return readFile(await file.path(), "utf8");
+    }
+    const links = await downloadText("#export-links");
+    expect(links).toContain(added.url);
+    expect(links).toContain(legacy.title);
+    expect(links).not.toContain("javascript:");
+    expect(JSON.parse(await downloadText("#export-pins"))).toEqual({
+      kind: "cg-signal-legacy-saved", version: 1, article_ids: [legacy.id, added.id, "unknown"].sort(),
+    });
+    await page.locator(`[data-pin-id="${added.id}"]`).click();
+    await page.reload();
+    await expect(page.locator("#story-list h3")).toHaveText([legacy.title]);
+    await expect(page.locator("#pinned-total")).toHaveText("1");
+    await expectCleanBrowser(guards);
+  });
 });
