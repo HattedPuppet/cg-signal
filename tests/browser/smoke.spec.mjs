@@ -1047,6 +1047,27 @@ test("optional pairing combines phone and desktop pins and propagates a removal 
     await mobile.reload();
     await expect(mobile.locator("#pinned-total")).toHaveText("1");
     expect(requests.length).toBe(before);
+    // Another tab holds the Web Lock. Disconnecting must invalidate the
+    // queued request to create a code, even if the lock is released later.
+    await desktop.evaluate(() => new Promise(ready => {
+      window.holding = navigator.locks.request("cg-signal-mobile:pin-sync-v1", () =>
+        new Promise(finish => { window.unlock = finish; ready(); }));
+    }));
+    await desktop.locator("#sync-create").click();
+    await expect(desktop.locator("#sync-create")).toBeDisabled();
+    desktop.once("dialog", dialog => dialog.accept());
+    await desktop.locator("#sync-leave").click();
+    await expect(desktop.locator("#sync-state")).toHaveText("このブラウザのみ");
+    const beforeUnlock = requests.length;
+    await desktop.evaluate(async () => {
+      window.unlock();
+      await window.holding;
+      await navigator.locks.request("cg-signal-mobile:pin-sync-v1", () => {});
+    });
+    await expect(desktop.locator("#sync-create")).toBeEnabled();
+    await expect(desktop.locator("#sync-message")).toContainText("同期を解除しました");
+    expect(await desktop.evaluate(() => localStorage.getItem("cg-signal-mobile:pin-sync-v1") === null)).toBe(true);
+    expect(requests.length).toBe(beforeUnlock);
     for (const { body } of requests) {
       expect(body?.toString("utf8") || "").not.toContain("smoke-");
       expect(body?.toString("utf8") || "").not.toContain(code);

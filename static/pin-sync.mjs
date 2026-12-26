@@ -141,7 +141,7 @@ function versionOf(response) {
 
 function matches(session, pins) {
   const ids = new Set(pins.article_ids);
-  return !session.pending?.length && session.ids.length === ids.size &&
+  return session.pending === undefined && session.ids.length === ids.size &&
     session.ids.every(id => ids.has(id)) && session.links === pins.links.length;
 }
 
@@ -180,12 +180,14 @@ export async function exchange({ session, joinKey, read, checkpoint, commit, fet
       merged = reconcile(session?.ids ?? [], before, remote, session?.pending);
       upload = JSON.stringify(merged) !== JSON.stringify(remote);
       if (upload && session) {
-        // After a lost acknowledgement an undo can look identical to the
-        // last confirmed baseline. Record the affected IDs before sending.
-        // Until confirmed, their current local membership is authoritative.
+        // Anchor the next retry to this local snapshot. A previous change
+        // may now be confirmed by the read, so undoing it after a second
+        // lost reply must be compared with the most recent local state.
+        // Only membership differences still awaiting this write need to
+        // override the server. Both lists stay bounded, even on many retries.
         const changed = new Set(remote.article_ids);
         for (const id of merged.article_ids) if (!changed.delete(id)) changed.add(id);
-        session = { ...session, pending: [...changed] };
+        session = { ...session, ids: before.article_ids, links: before.links.length, pending: [...changed] };
         checkpoint(session);
       }
     }

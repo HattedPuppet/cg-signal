@@ -27,7 +27,7 @@ export function installPairing({ readPins, savePins }) {
   const el = name => root.querySelector("#sync-" + name);
   if (!crypto.subtle) return;
   let linked = false, busy = false, queued = false, reason = "", message = "";
-  let invite = "", expires = 0, timer, lastSuccess = 0;
+  let invite = "", expires = 0, timer, lastSuccess = 0, generation = 0;
 
   function state() {
     try { return localStorage.getItem(SESSION); }
@@ -85,9 +85,14 @@ export function installPairing({ readPins, savePins }) {
 
   // Local opt-out never depends on a lock or a reply from the relay.
   function disconnect() {
-    const oldCode = invite;
     try { localStorage.removeItem(SESSION); }
     catch { reason = "local"; paint(); return; }
+    stopped();
+  }
+
+  function stopped() {
+    const oldCode = invite;
+    generation++;
     clearInvite();
     clearTimeout(debounce);
     queued = false;
@@ -100,43 +105,51 @@ export function installPairing({ readPins, savePins }) {
     }).catch(() => { /* the code will expire independently */ });
   }
 
-  async function sync(mode) {
+  async function sync(mode, intent, intendedKey) {
     let original = state();
+    // A different tab can advance the revision while we wait for its lock.
+    // A disconnect or a different group must invalidate the queued action.
+    const session = readSession(original);
+    if (intent !== generation || session?.key !== intendedKey) return;
+    const current = () => intent === generation && state() === original;
+    function fetcher(url, options) {
+      if (!current()) throw new SyncError("local");
+      return fetch(url, options);
+    }
     if (mode === "cancel") {
       try { await cancelOffer(invite); }
       catch (error) { if (error.message !== "code") throw error; }
       clearInvite();
       return;
     }
-    const session = readSession(original);
     if (!session && mode === "refresh") return;
     if (session && mode === "join") throw new SyncError("local");
     function read() {
-      if (state() !== original) throw new SyncError("local");
+      if (!current()) throw new SyncError("local");
       const file = readPins(Boolean(session));
       if (!file) throw new SyncError("local");
       return file;
     }
     read();
-    const joinKey = mode === "join" ? await claim(el("input").value) : undefined;
-    const next = await exchange({ session, joinKey, read,
+    const joinKey = mode === "join" ? await claim(el("input").value, fetcher) : undefined;
+    const next = await exchange({ session, joinKey, read, fetcher,
       checkpoint(value) {
-        if (state() !== original) throw new SyncError("local");
+        if (!current()) throw new SyncError("local");
         const saved = JSON.stringify(value);
         try { localStorage.setItem(SESSION, saved); } catch { throw new SyncError("local"); }
         original = saved;
       },
       commit(next, file) {
         const data = JSON.stringify(next);
-        if (state() !== original || !savePins(file, SESSION, data)) throw new SyncError("local");
+        if (!current() || !savePins(file, SESSION, data)) throw new SyncError("local");
         original = data;
       } });
-    if (state() !== original) return;
+    if (!current()) return;
     lastSuccess = Date.now();
     if (mode === "join") el("input").value = "";
     if (mode === "create") {
-      const code = await offer(next.key);
-      if (state() !== original) {
+      const code = await offer(next.key, fetcher);
+      if (!current()) {
         void cancelOffer(code).catch(() => {});
         return;
       }
@@ -148,22 +161,24 @@ export function installPairing({ readPins, savePins }) {
 
   async function run(mode = "refresh") {
     if (busy) { queued = true; return; }
+    const intent = generation;
     busy = true;
     message = "";
     paint();
     try {
-      const work = () => sync(mode);
+      const intendedKey = readSession(state())?.key;
+      const work = () => sync(mode, intent, intendedKey);
       if (navigator.locks) await navigator.locks.request(SESSION, work);
       else await work();
-      reason = "";
+      if (intent === generation) reason = "";
     } catch (error) {
-      if (message !== "left" && message !== "left-code") {
+      if (intent === generation) {
         reason = error instanceof SyncError ? error.message : "network";
       }
     } finally {
       busy = false;
       paint();
-      if (mode === "join" && linked && !reason) {
+      if (intent === generation && mode === "join" && linked && !reason) {
         root.querySelector("summary").focus({ preventScroll: true });
         root.scrollIntoView({ block: "center" });
       }
@@ -205,8 +220,9 @@ export function installPairing({ readPins, savePins }) {
 
   window.addEventListener("storage", event => {
     if (event.key !== SESSION && event.key !== null) return;
-    if (event.newValue == null) { clearInvite(); lastSuccess = 0; }
+    if (event.newValue == null) { stopped(); return; }
     reason = "";
+    message = "";
     paint();
   });
   function resume() {

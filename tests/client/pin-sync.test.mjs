@@ -107,6 +107,32 @@ test("an offline undo survives a lost acknowledgement, reload and retry in eithe
   }
 });
 
+test("undo after two interrupted writes preserves both intents across reload", async () => {
+  for (const original of [[], ["a"]]) for (const delivered of [false, true]) {
+    const server = snapshotServer();
+    const a = device(original, server);
+    const key = (await a.sync()).key;
+    const interrupt = send => async (url, request) => {
+      if (!url.endsWith("/write")) return server(url, request);
+      if (send) await server(url, request);
+      throw new Error("interrupted");
+    };
+    a.file = pins(original.length ? [] : ["a"]);
+    await assert.rejects(a.sync(interrupt(true)), /interrupted/);
+    a.file = pins([...a.file.article_ids, "b"]);
+    await assert.rejects(a.sync(interrupt(delivered)), /interrupted/);
+    const expected = [...original, "b"];
+    const reloaded = device(expected, server);
+    reloaded.json = a.json;
+    await reloaded.sync();
+    assert.deepEqual(reloaded.file.article_ids.sort(), expected);
+    assert.equal(readSession(reloaded.json).pending, undefined);
+    const b = device([], server);
+    await b.sync(server, key);
+    assert.deepEqual(b.file.article_ids.sort(), expected);
+  }
+});
+
 test("a change between claiming an invite and the first combined write retries with the same group key", async () => {
   const server = snapshotServer();
   const a = device(["a"], server), b = device(["b"], server);
