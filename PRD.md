@@ -226,8 +226,9 @@ And is actively interested in:
   search.
 - Offer Japanese and English interface controls in the public reader and
   desktop dashboard. Preserve the original publisher text.
-- Offer a skimmable Daily brief with up to three linked details beyond the
-  headlines. Label generated notes and excerpts, respect hidden sources and
+- Show the mix of technical and industry coverage in a skimmable Daily brief.
+  Link both sides of a supported comparison and up to three useful details
+  beyond the headlines. Label AI output and excerpts, respect hidden sources and
   include the feed timestamp, a rolling 24-hour view and Japan calendar days.
   Show a side preview on wide public screens and keep bottom navigation on phones.
 - Keep mobile stories in one flat newest-first chronology without a separate

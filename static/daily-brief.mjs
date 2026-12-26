@@ -1,5 +1,5 @@
-import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v35";
-import { language, t, storyCount } from "./language.mjs?v=20261227-v35";
+import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v36";
+import { language, t, storyCount } from "./language.mjs?v=20261227-v36";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -11,10 +11,24 @@ const dates = Object.fromEntries(["en", "ja"].map(code => [code, new Intl.DateTi
 const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" });
 const stamp = ms => `${dates[language].format(ms)} ${time.format(ms)}`;
 const clean = value => String(value || "").trim().replace(/\s+/gu, " ");
-const concrete = /(?:GPU|CPU|GeForce|Windows|Linux|macOS|ライセンス|動作環境|必須|カメラ|に対応|ライティング|復元|(?:license|requires?|supports?|track|rendering|camera)\b|\d+(?:\.\d+)?\s*(?:GB|fps|万粒|台|倍|[%％]))/iu;
+const japanese = /[ぁ-んァ-ヶ一-龯]/u;
+const detail = /GPU|CPU|Windows|Linux|macOS|必須|に対応|ライティング|復元|カメラ|(?:requires?|supports?|rendering|camera)\b/iu;
+const workflow = /書き出[しせす]|別々に|組み込|ベイク|するだけで|を変えず|変更されません|を置いたまま|不要|なしで|に限られ|のみ対応|商用利用|ライセンス|export|without|instead of|no longer|bake[ds]?\b|compatible with/iu;
+const measurement = /\d[\d.,]*\s*(?:GB|fps|万粒|台|倍|%|％|秒|万[人本]|話|億|million|hours?|frames?)|(?:RTX|RX)\s*\d{4}/iu;
+const impact = /収益|売上|資金|出資|デジタル化|事業譲渡|買収|解雇|人員削減|閉鎖|開発中止|開発終了|採用|制作工程|制作体制|制作現場|体制を|配分|再編|acqui(?:re|sition)|funding|layoffs?|shut(?:ting)? down|revenue|pipeline/iu;
+const promotion = /(?:%|％)\s*(?:オフ|OFF)|セール(?:中|開催|情報|対象)|福袋|初売り|無料配布|キャンペーン|特典付き|black friday|\bon sale\b/iu;
+const filler = /^(?:https?:|続きを読む|Read more\b|[」』]|本[記事稿]+では|今回は|ここでは|この記事では|詳しくは|詳しく見て|左が|右が|画像は|上図|下図)|SNSでは.*声が|なんと|盛り上がり|見逃せない|お見逃しなく|ご覧ください|乞うご期待|公式映像を.*編集|詳細は.*記事|話題となって|ぜひ|learn more\b|find out more|check (?:it|them) out|shared some details/iu;
+const comparable = s => clean(s).normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 
-// Prefer a complete sentence containing information beyond the headline.
-// A deterministic cluster's excerpt may belong to another publisher.
+// A concrete constraint, measured result or production change is valuable
+// regardless of whether a model or the original publisher wrote the sentence.
+function detailScore(text) {
+  return (impact.test(text) ? 4 : 0) + (workflow.test(text) ? 3 : 0)
+    + (measurement.test(text) ? 3 : 0) + (detail.test(text) ? 1 : 0);
+}
+
+// Only show intact passages. A cutoff can leave out a condition or even
+// reverse the meaning of a sentence. Keep article text in its source language.
 export function briefExcerpt(article) {
   if (article.cluster_size > 1 || article.related?.length) return "";
   const headline = clean(article.title);
@@ -23,34 +37,59 @@ export function briefExcerpt(article) {
       (summary.length < 30 && summary.startsWith(article.source + "-"))) return "";
   const rest = (summary.startsWith(headline) ? summary.slice(headline.length) : summary)
     .replace(/^[\s—–:。-]+/u, "").replace(/^\d{4}年\d{1,2}月\d{1,2}日(?:（[^）]+）)?\s*[-–—]\s*/u, "");
-  const sentences = rest.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u)
-    .map(s => clean(s).replace(/^(?:公式)?(?:の)?紹介動画\s+/u, "")).filter(s => s && !headline.includes(s) &&
-      !/^https?:|^本記事では.*まとめて|^続きを読む|^Read more\b|^[」』]|SNSでは.*声が/iu.test(s));
-  const useful = sentences.filter(s => s.length >= 12 && !s.includes(" とは "));
-  const short = useful.filter(s => s.length <= (/[ぁ-んァ-ヶ一-龯]/u.test(s) ? 80 : 139) && /[.!?。！？]$/u.test(s));
-  const first = short.find(s => concrete.test(s)) || useful.find(s => concrete.test(s)) ||
-    short[0] || useful[0] || sentences[0] || "";
-  const points = Array.from(first);
-  const limit = /[ぁ-んァ-ヶ一-龯]/u.test(first) ? 84 : 139;
-  if (points.length <= limit) return first;
-  return points.slice(0, limit - 1).join("").replace(/\s+\S{1,18}$/u, "").trimEnd() + "…";
+  const title = comparable(headline);
+  let best = "", high = -1;
+  for (const part of rest.split(/(?<=[。！？])(?![』」])\s*|(?<=[.!?])\s+/u)) {
+    const s = clean(part).replace(/^(?:公式)?(?:の)?紹介動画\s+/u, "");
+    const ja = japanese.test(s);
+    if (!s || s.length > (ja ? 84 : 139) || s.length < (ja ? 6 : 12) || title.includes(comparable(s)) ||
+        filler.test(s) || promotion.test(s) || /(?:…|\.{2,}|[、,:：])$| とは |https?:|<[^>]+>|^The post |appeared first on|^You can then |[▲▼◆]/iu.test(s)) continue;
+    // RSS descriptions sometimes join section headings and captions with spaces.
+    if (ja && /【全|(?:のか|ため|まで|など)[。？]$|^[^。、]{1,12}[:：]\s|[ぁ-ん一-龯）] [ぁ-ん一-龯]{2,} [ぁ-ん一-龯]|^(?:主な機能|公式の紹介動画|なお|また、|さらに、|こうした|これにより|それは|その|同社|本作は|本作で)/u.test(s)) continue;
+    const points = detailScore(s);
+    const ends = /[。！？.!?]$/u.test(s);
+    if (!ends && (!points || (ja && !/(?:予定|発表|提供|公開|追加|実施|可能|対象|見込み|詳細|紹介|[るたすいうん])$/u.test(s)))) continue;
+    const score = points + (ends ? 1 : 0) + (ja && s.length >= 16 ? 1 : 0)
+      - (/ほぼ毎日|アップデートが続|更新が続|バージョン.*公開され/u.test(s) ? 3 : 0);
+    if (score > high) {
+      high = score;
+      best = s;
+    }
+  }
+  return best;
 }
 
-function tipText(article, tip) {
-  if (!tip || article.cluster_size > 1 || article.related?.length) return "";
-  const text = tip[language], quote = tip.quote;
+function hasEvidence(article, ref) {
+  if (!article || article.cluster_size > 1 || article.related?.length || article.ai_grouped_into || article.ai_group_lead) return false;
+  const quote = ref?.quote;
+  return typeof quote === "string" && quote.trim().length >= 8 && quote.length <= 100 &&
+    clean(article.summary).includes(quote) && !comparable(article.title).includes(comparable(quote));
+}
+
+function supportedText(note, articles) {
+  const text = note?.[language];
   if (typeof text !== "string" || !text.trim() || text.length > (language === "ja" ? 80 : 150) ||
-      /[<>{}\x00-\x1f\u202a-\u202e]|https?:|www\.|:\/\//iu.test(text) ||
-      typeof quote !== "string" || quote.trim().length < 8 || quote.length > 100 ||
-      !clean(article.summary).includes(quote) || clean(article.title).includes(quote) ||
-      clean(article.title).includes(clean(text))) return "";
+      /[<>{}\x00-\x1f\u202a-\u202e]|https?:|www\.|:\/\//iu.test(text) || filler.test(text) ||
+      articles.some(article => comparable(article.title).includes(comparable(text)))) return "";
   return text;
 }
 
+// Give an excerpt a subject when the publisher used it only in the headline.
+function nameOf(article) {
+  const title = clean(article.title);
+  const names = [...title.matchAll(/[「『]([^「『」』]{2,32})[」』]/gu)];
+  const works = names.filter(match => match[0].startsWith("『"));
+  const tool = title.match(/^([a-zA-Z][a-zA-Z0-9.+_!-]*(?: [a-zA-Z0-9.+_!-]+){0,4})\s*(?=[|｜]|公開|リリース|がリリース)/u);
+  if (tool) return tool[1].replace(/\s+v?\d+(?:\.\d+)+$/iu, "");
+  return works.length === 1 ? works[0][1] : names.length === 1 ? names[0][1] : "";
+}
+
 function subjectOf(article, excerpt) {
-  const name = article.title.match(/[「『]([^」』]{2,30})[」』]/u)?.[1]
-    || article.title.match(/^([a-zA-Z][^|｜]{2,29})\s*[|｜]/u)?.[1]?.trim();
-  return name && !excerpt.toLowerCase().includes(name.toLowerCase()) ? name : "";
+  const title = clean(article.title);
+  const name = nameOf(article) || (title.length <= (japanese.test(title) ? 26 : 42) ? title : "");
+  if (!name || comparable(excerpt).includes(comparable(name))) return "";
+  if (/配信サービス/u.test(title)) return t(`${name} streaming`, `『${name}』の配信`);
+  return name;
 }
 
 function highlights(stories, tips) {
@@ -58,20 +97,36 @@ function highlights(stories, tips) {
   if (Array.isArray(tips)) for (const tip of tips.slice(0, 9)) {
     if (typeof tip?.id === "string") byId.set(tip.id, tip);
   }
-  const ranked = stories.map(article => {
-    const generated = tipText(article, byId.get(article.id));
-    const text = generated || briefExcerpt(article);
-    const specific = article.lane === TECH ? concrete.test(text)
-      : /制作陣|開発チーム|デジタル化|スタジオ|製作委員会|ライセンス|採用|買収|studio|acquisition|production|developers/iu.test(text);
-    const score = (article.priority_score || 0) + (generated ? 200 : 0) + (specific ? 40 : 0);
-    return { article, text, score, ai: Boolean(generated), subject: generated ? "" : subjectOf(article, text) };
-  }).filter(entry => entry.text && (entry.text.length >= 12 || /[。！？]$/u.test(entry.text)));
+  const ranked = [];
+  for (const article of stories) {
+    if (promotion.test(article.title) || /セール|新着まとめ|お得情報/u.test(article.title)) continue;
+    const tip = byId.get(article.id);
+    const generated = hasEvidence(article, tip) ? supportedText(tip, [article]) : "";
+    const excerpt = briefExcerpt(article);
+    const inReaderLanguage = japanese.test(excerpt) === (language === "ja");
+    const ai = Boolean(generated && (!excerpt || !inReaderLanguage || detailScore(generated) + 1 >= detailScore(excerpt)));
+    const text = ai ? generated : excerpt;
+    if (!text || text.length < 12) continue;
+    const subject = ai ? "" : subjectOf(article, text);
+    if (!ai && /^(?:ブラウザ（|対象の|ただし、|同タイトル|このほか|なお、)/u.test(text)) continue;
+    if (!ai && /^(?:これ|それ|その)|を伺った。$|に注目です。$/u.test(text) && !detailScore(text)) continue;
+    if (!ai && !subject && /^(?:コード|学習済み|モデルは|インストール|これまで|毎週|紹介動画では|Steamでは)/u.test(text)) continue;
+    // A generic entertainment blurb is not a substitute for industry news.
+    if (article.lane !== TECH && /無料(?:で)?(?:配信|放送)|全話|一挙放送|あらすじ|先行カット/u.test(article.title) && !impact.test(text)) continue;
+    if (article.lane !== TECH && !ai && !detailScore(text) && !impact.test(article.title) &&
+        !/制作|開発|インタビュー|運営|放送局|販売|事業|連携|スタジオ|production|develop|studio|interview/iu.test(text)) continue;
+    const score = (article.priority_score || 0) / 2 + detailScore(text) * 10 +
+      (japanese.test(text) === (language === "ja") ? 12 : 0) + (ai ? 12 : 0) +
+      (impact.test(article.title) ? 14 : 0) + (subject ? 5 : 0) +
+      (article.story_type === "Research & Techniques" ? 12 : 0);
+    ranked.push({ article, text, score, ai, subject });
+  }
   ranked.sort((a, b) => b.score - a.score || Date.parse(b.article.published_at) - Date.parse(a.article.published_at));
   const picks = [];
-  // Balance production and industry without padding a thin day with headlines.
   function add(test) {
     const match = ranked.find(entry => test(entry.article) && !picks.some(pick =>
-      pick.article.id === entry.article.id || pick.text === entry.text));
+      pick.article.id === entry.article.id || pick.text === entry.text ||
+      (entry.subject && comparable(pick.subject) === comparable(entry.subject))));
     if (match) picks.push(match);
   }
   add(row => row.lane === TECH);
@@ -82,20 +137,127 @@ function highlights(stories, tips) {
   return picks;
 }
 
-function pattern(stories) {
-  const tech = stories.filter(row => row.lane === TECH);
-  const tools = tech.filter(row => row.story_type === "Tools & Updates");
-  if (tools.length >= 2 && tools.length >= tech.length / 2) {
-    return t(`${tools.length} of ${tech.length} tech stories cover tools and updates.`,
-      `技術記事${tech.length}件のうち${tools.length}件がツールや更新情報です。`);
+// The optional comparison is valid only for the two originals shown to
+// this reader. Never use evidence from yesterday, a muted source or a cluster.
+function comparison(stories, leads) {
+  const byId = new Map(stories.map(row => [row.id, row]));
+  if (Array.isArray(leads)) for (const lead of leads.slice(0, 6)) {
+    const refs = lead?.sources;
+    if (!Array.isArray(refs) || refs.length !== 2 || refs[0]?.id === refs[1]?.id || refs[0]?.quote === refs[1]?.quote) continue;
+    const articles = refs.map(ref => byId.get(ref?.id));
+    if (!refs.every((ref, index) => hasEvidence(articles[index], ref))) continue;
+    const text = supportedText(lead, articles);
+    if (text) return { text, articles, ai: true };
   }
-  const mentions = new Map();
-  for (const row of tech) {
-    for (const tool of new Set(row.software_tags || [])) mentions.set(tool, (mentions.get(tool) || 0) + 1);
+  return sharedTask(stories);
+}
+
+// Repeated editorial angles across the full window, independent of the
+// three reading notes. Require different angles and expose the matching
+// articles so a reader can inspect the pattern, including headline-only RSS.
+const coverage = [
+  ["Film and TV distribution", "映像の配信・放送", [
+    [/月額.{0,30}配信|配信サービス.{0,24}月額|subscription streaming/iu, "subscriptions", "月額配信"],
+    [/無料(?:で)?配信.{0,32}(?:期間|まで|限定)|期間限定.{0,10}無料配信|stream free until/iu, "limited free streaming", "期間限定の無料配信"],
+    [/地上波初放送|broadcast TV premiere/iu, "broadcast TV premieres", "地上波初放送"],
+    [/全国ネット.{0,12}放送|全国放送|nationwide broadcast/iu, "national broadcasts", "全国放送"],
+    [/特番.{0,50}(?:放送|配信)|記念番組.{0,30}(?:放送|配信)/u, "special programs", "特別番組"],
+  ]],
+  ["Studio decisions", "スタジオの動き", [
+    [/事業譲渡|買収|株式取得|acquisition|acquires?\b/iu, "acquisitions", "買収・事業譲渡"],
+    [/開発終了|開発中止|開発を中止|cancels? development/iu, "projects ending", "開発の終了・中止"],
+    [/解雇|レイオフ|人員削減|layoffs?/iu, "staff cuts", "人員削減"],
+    [/スタジオ.{0,6}(?:新設|開設|設立)|new studio/iu, "new studios", "スタジオ設立"],
+    [/資金調達|出資を|raises? .{1,20} funding/iu, "funding", "資金調達"],
+  ]],
+  ["Reaching new audiences", "作品の展開", [
+    [/アニメ化|アニメ制作決定|anime adaptation/iu, "anime adaptations", "アニメ化"],
+    [/実写化|実写映画化|live-action adaptation/iu, "live action", "実写化"],
+    [/ゲーム化|game adaptation/iu, "game adaptations", "ゲーム化"],
+    [/他機種|移植版|に移植|ported to/iu, "ports", "他機種への移植"],
+    [/映画化|劇場版.{0,8}制作決定|film adaptation/iu, "films", "映画化"],
+  ]],
+];
+
+function industryCoverage(stories) {
+  let best = null;
+  for (const [en, ja, patterns] of coverage) {
+    const labels = new Set(), articles = [];
+    for (const article of stories) {
+      if (article.lane === TECH || promotion.test(article.title)) continue;
+      const hit = patterns.find(([match]) => match.test(article.title));
+      if (!hit) continue;
+      labels.add(hit);
+      articles.push(article);
+    }
+    if (labels.size < 2 || articles.length < 3 || articles.length <= (best?.articles.length || 0)) continue;
+    const examples = patterns.filter(hit => labels.has(hit)).slice(0, 3).map(([, en, ja]) => t(en, ja));
+    best = { label: t(en, ja), examples: examples.join(t(", ", "、")) +
+      (labels.size > examples.length ? t(" and more", "など") : ""), articles };
   }
-  const top = [...mentions].sort((a, b) => b[1] - a[1])[0];
-  if (!top || top[1] < 2) return "";
-  return t(`${top[0]} appears in ${top[1]} tech stories.`, `技術記事のうち${top[1]}件が${top[0]}に関連しています。`);
+  return best;
+}
+
+// Offline comparisons require a shared input and a distinct output or
+// two different jobs in the same application.
+const jobs = [
+  [/水面|水中|water rendering/iu, "water rendering", "水面表現"],
+  [/NURBS/iu, "NURBS modeling", "NURBSでの曲面作成"],
+  [/パストレーシング|path tracing/iu, "path tracing", "パストレーシング"],
+  [/モーションキャプチャ|mocap|motion capture/iu, "motion capture", "モーションキャプチャ"],
+  [/シミュレーション|シミュレーター|simulation/iu, "simulation", "シミュレーション"],
+  [/モデリング|modelling|modeling/iu, "modeling", "モデリング"],
+  [/アニメーション|animation/iu, "animation", "アニメーション制作"],
+  [/テクスチャ|texture/iu, "texturing", "テクスチャ制作"],
+  [/マテリアル|material/iu, "materials", "マテリアル制作"],
+  [/ライティング|lighting/iu, "lighting", "ライティング"],
+  [/レンダリング|rendering/iu, "rendering", "レンダリング"],
+  [/リギング|rigging/iu, "rigging", "リギング"],
+  [/\bUV\b|UV展開/iu, "UV mapping", "UV展開"],
+];
+
+function sharedTask(stories) {
+  const groups = new Map();
+  function include(group, name, article, en, ja) {
+    if (!groups.has(group)) groups.set(group, new Map());
+    const rows = groups.get(group);
+    if (!rows.has(en) && ![...rows.values()].some(row => row.name === name)) {
+      rows.set(en, { article, name, job: t(en, ja) });
+    }
+  }
+  const footage = Symbol("footage");
+  for (const article of stories) {
+    if (article.lane !== TECH || promotion.test(article.title)) continue;
+    const name = nameOf(article);
+    if (!name || name.length > 24) continue;
+    const summary = article.cluster_size > 1 || article.related?.length ? "" : clean(article.summary);
+    if (/(動画|映像)から.{0,40}3D|(?:from|using) (?:a |single[- ])?video/iu.test(summary)) {
+      if (/動物|四足|quadruped/iu.test(summary) && /3Dモーションを復元|骨格として取り出|3D motion/iu.test(summary)) {
+        include(footage, name, article, "animal motion recovery", "動物の動きの復元");
+      } else if (/3Dメッシュを生成|generates? (?:a )?3D mesh/iu.test(summary)) {
+        include(footage, name, article, "mesh generation", "メッシュの生成");
+      } else if (/(?:動きのある|動的な|dynamic).{0,30}4DGS/iu.test(summary)) {
+        include(footage, name, article, "dynamic scene reconstruction", "動くシーンの3D化");
+      } else if (/(?:3DGSのシーンを作|3D再構成|scene reconstruction)/iu.test(summary)) {
+        include(footage, name, article, "scene reconstruction", "シーンの3D化");
+      }
+    }
+    const topic = jobs.find(([matcher]) => matcher.test(article.title));
+    if (!topic || !/[|｜]/u.test(article.title)) continue;
+    for (const tool of article.software_tags || []) {
+      if (tool === "AI" || tool === name || !article.title.toLowerCase().includes(tool.toLowerCase())) continue;
+      include(tool, name, article, topic[1], topic[2]);
+    }
+  }
+  const match = [...groups].filter(([, examples]) => examples.size >= 2)
+    .sort(([left, a], [right, b]) => Number(typeof left === "string") - Number(typeof right === "string") || b.size - a.size)[0];
+  if (!match) return null;
+  const [key, examples] = match;
+  const [a, b] = [...examples.values()];
+  const intro = key === footage ? t("From video to 3D", "動画から3Dへ") : t(`Working in ${key}`, `${key}での制作`);
+  const text = t(`${intro} — ${a.name} for ${a.job}, ${b.name} for ${b.job}.`,
+    `${intro}。${a.job}には${a.name}、${b.job}には${b.name}。`);
+  return { text, articles: [a.article, b.article], ai: false };
 }
 
 function enabledStory(row, muted, inPeriod) {
@@ -119,7 +281,7 @@ function enabledStory(row, muted, inPeriod) {
   return null;
 }
 
-export function dailyBrief(articles, { period = "day", now = Date.now(), muted = new Set(), tips = [] } = {}) {
+export function dailyBrief(articles, { period = "day", now = Date.now(), muted = new Set(), tips = [], leads = [] } = {}) {
   const midnight = Math.floor((now + JST) / DAY) * DAY - JST;
   const start = period === "today" ? midnight : period === "yesterday" ? midnight - DAY : now - DAY;
   const end = period === "yesterday" ? midnight : now + 1;
@@ -141,7 +303,13 @@ export function dailyBrief(articles, { period = "day", now = Date.now(), muted =
   // When publishers supplied only headlines, keep a small, explicitly labeled
   // list of originals available without presenting headlines as reading tips.
   const sources = picks.length ? picks.map(entry => entry.article) : stories.slice(0, 3);
-  return { range, total: stories.length, picks, sources, focus: pattern(stories) };
+  const theme = comparison(stories, leads);
+  const breakdown = [];
+  for (const [lane, label] of LANES) {
+    const count = stories.filter(story => story.lane === lane).length;
+    if (count) breakdown.push(`${t(label)} ${count}`);
+  }
+  return { range, total: stories.length, picks, sources, breakdown, theme, industry: industryCoverage(stories) };
 }
 
 function node(tag, className, text) {
@@ -157,6 +325,47 @@ function sourceLink(article, text) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   return link;
+}
+
+function themeLine(theme) {
+  const line = node("p", "brief-focus");
+  if (theme.ai) line.append(node("small", "", t("AI comparison", "AIによる比較")));
+  const names = theme.articles.map(nameOf);
+  let rest = theme.text;
+  const links = theme.articles.map((article, index) => {
+    const link = sourceLink(article, names[index]);
+    link.title = article.title;
+    return link;
+  });
+  if (names.every(Boolean) && rest.includes(names[0]) && rest.slice(rest.indexOf(names[0]) + names[0].length).includes(names[1])) {
+    for (const [i, name] of names.entries()) {
+      const at = rest.indexOf(name);
+      line.append(rest.slice(0, at), links[i]);
+      rest = rest.slice(at + name.length);
+    }
+    line.append(rest);
+  } else {
+    line.append(rest);
+    for (const [i, link] of links.entries()) {
+      link.textContent = `[${i + 1}]`;
+      link.setAttribute("aria-label", theme.articles[i].title);
+      line.append(" ", link);
+    }
+  }
+  return line;
+}
+
+function overviewLines(container, brief) {
+  if (brief.breakdown.length > 1) container.append(node("p", "brief-mix", brief.breakdown.join("  ·  ")));
+  if (brief.theme) container.append(themeLine(brief.theme));
+  if (!brief.industry) return;
+  const { label, examples, articles } = brief.industry;
+  const group = node("details", "brief-coverage");
+  const summary = node("summary", "");
+  summary.append(node("strong", "", `${label} (${articles.length})`), " ", examples);
+  group.append(summary);
+  for (const article of articles) group.append(sourceLink(article, article.title));
+  container.append(group);
 }
 
 function note({ article, text, subject, ai }, compact = false) {
@@ -204,14 +413,14 @@ export function installDailyBrief(read, { preview = null } = {}) {
     const { payload, muted } = read();
     if (!payload || payload.pinsOnly || payload.releaseUnavailable) return;
     const now = Date.now();
-    const brief = dailyBrief(payload.articles, { period, now, muted, tips: payload.reading_tips });
+    const brief = dailyBrief(payload.articles, { period, now, muted, tips: payload.reading_tips, leads: payload.brief_leads });
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.period === period));
     const published = Date.parse(payload.generated_at);
     const delayed = now - published > 90 * 60_000;
     const age = !Number.isFinite(published) ? t("Last update unknown", "更新日時不明") :
       `${delayed ? t("Delayed feed", "更新遅延") : t("Feed", "更新")} · ${stamp(published)} JST`;
     overview.replaceChildren(node("span", "", brief.range), node("strong", "", storyCount(brief.total)));
-    if (brief.focus) overview.append(node("p", "brief-focus", brief.focus));
+    overviewLines(overview, brief);
     sections.replaceChildren();
     if (!brief.picks.length) {
       sections.append(node("p", "brief-empty", brief.total
@@ -221,6 +430,7 @@ export function installDailyBrief(read, { preview = null } = {}) {
     for (const pick of brief.picks) sections.append(note(pick));
     if (brief.sources.length) {
       const originals = node("details", "brief-originals");
+      originals.open = !brief.picks.length;
       originals.append(node("summary", "", t("Original articles", "元記事の見出し") + ` (${brief.sources.length})`));
       for (const story of brief.sources) originals.append(sourceLink(story, story.title));
       sections.append(originals);
@@ -259,9 +469,10 @@ export function installDailyBrief(read, { preview = null } = {}) {
     previousPayload = payload;
     preview.replaceChildren();
     if (!ready || !wide.matches) return;
-    const brief = dailyBrief(payload.articles, { muted, tips: payload.reading_tips });
+    const brief = dailyBrief(payload.articles, { muted, tips: payload.reading_tips, leads: payload.brief_leads });
+    overviewLines(preview, brief);
     for (const pick of brief.picks.slice(0, 2)) preview.append(note(pick, true));
-    if (!brief.picks.length) preview.append(node("p", "brief-empty", brief.focus || storyCount(brief.total)));
+    if (!brief.picks.length && !brief.theme && !brief.industry) preview.append(node("p", "brief-empty", storyCount(brief.total)));
   }
   wide?.addEventListener("change", refresh);
   refresh();

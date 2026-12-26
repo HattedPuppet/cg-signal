@@ -31,7 +31,7 @@ test("daily windows use JST across years and never show a future release", () =>
   assert.equal(dailyBrief([], { now }).total, 0);
 });
 
-test("show at most three distinct takeaways across the two main lanes and count topics once per story", () => {
+test("show the whole lane mix and at most three details, without a count-only lead", () => {
   const rows = [story("a", { priority_score: 99, software_tags: ["Blender", "Blender"] }),
     story("b", { priority_score: 98 }), story("c", { source_id: "second", priority_score: 55 }),
     story("d", { source_id: "third", priority_score: 9 })];
@@ -41,7 +41,67 @@ test("show at most three distinct takeaways across the two main lanes and count 
   const brief = dailyBrief(rows.map(row => ({ ...row, summary: `New production features in ${row.id}.` })), { now });
   assert.equal(brief.total, 12);
   assert.deepEqual(brief.picks.map(row => row.article.id), ["a", "Industry3", "b"]);
-  assert.equal(brief.focus, "Blender appears in 4 tech stories.");
+  assert.equal(brief.theme, null);
+  assert.deepEqual(brief.breakdown, ["Tech 4", "Industry 4", "Business 4"]);
+});
+
+test("an industry pattern has multiple distinct angles and links only the eligible stories", () => {
+  const rows = ["地上波初放送", "期間限定の無料配信", "月額440円の配信サービス", "最新ゲームのアプデを配信", "放送20周年"].map(
+    (title, i) => story(String(i), { source_id: String(i), title, lane: "Industry" }));
+  const read = (options = {}) => dailyBrief(rows, { now, ...options }).industry;
+  assert.equal(read().examples, "subscriptions, limited free streaming, broadcast TV premieres");
+  assert.deepEqual(read().articles, rows.slice(0, 3));
+  assert.equal(read({ muted: new Set(["1"]) }), null);
+  assert.equal(dailyBrief(rows.map(row => ({ ...row, title: rows[0].title })), { now }).industry, null);
+});
+
+test("an offline comparison names two different jobs, without treating a publisher or a tag as a tool", () => {
+  const a = story("a", { title: "Ocean Kit 1.2 | Water rendering in Blender" });
+  const b = story("b", { title: "Shape Kit | NURBS for Blender", source_id: "second" });
+  const read = (rows, options = {}) => dailyBrief(rows, { now, ...options }).theme;
+  assert.deepEqual(read([a, b]).articles, [a, b]);
+  assert.equal(read([a, b]).text, "Working in Blender — Ocean Kit for water rendering, Shape Kit for NURBS modeling.");
+  assert.equal(read([a, b], { muted: new Set([b.source_id]) }), null);
+  assert.equal(read([a, { ...b, title: "Blender rendering" }]), null);
+  assert.equal(read([a, { ...b, title: "PublisherがUE向けプラグイン「UV」を公開。Blenderでアニメーション制作" }]), null);
+  assert.equal(read([a, { ...b, title: "Shape Kit | Water rendering in Blender" }]), null);
+  assert.equal(read([a, { ...b, published_at: "2024-12-20T19:00:00Z" }]), null);
+});
+
+test("a comparison needs both original passages in the current view and is never borrowed from a group", () => {
+  const a = story("a", { summary: "Capture a single performance from one camera." });
+  const b = story("b", { source_id: "second", summary: "Reconstruct a scene by shooting a sequence." });
+  const sources = [{ id: "a", quote: "one camera" }, { id: "b", quote: "shooting a sequence" }];
+  const lead = { sources, en: "One camera can capture a performance or reconstruct a scene from a sequence." };
+  const read = (row = b, options = {}) => dailyBrief([a, row], { now, leads: [lead], ...options }).theme;
+  assert.deepEqual(read(), { text: lead.en, articles: [a, b], ai: true });
+  for (const changes of [{ summary: "Removed" }, { cluster_size: 2 }, { related: [a] }, { ai_grouped_into: a.id },
+    { published_at: "2024-12-20T19:00:00Z" }, { url: a.url }, { catalog_saved_only: true }]) {
+    assert.equal(read({ ...b, ...changes }), null);
+  }
+  assert.equal(read(b, { muted: new Set(["second"]) }), null);
+  for (const broken of [{ sources: [null, null] }, { en: "<a>click me</a>" }, { sources: [sources[0], sources[0]] }]) {
+    assert.equal(read(b, { leads: [{ ...lead, ...broken }] }), null);
+  }
+});
+
+test("choose intact measured results over generic AI copy, reject hype and detached clauses", () => {
+  const result = "紹介動画では、約500万粒の砂をGeForce RTX 4090で計算しています。";
+  const a = story("a", { title: "無料の粒子シミュレーター「Demo」公開",
+    summary: "実験用のアプリを公開しました。公式紹介動画 " + result });
+  const tip = { id: "a", en: "An application was released for experimentation.", quote: "実験用のアプリを公開しました" };
+  const b = story("b", { title: "Particle simulator Demo",
+    summary: "An application was released for experimentation. The demo uses an RTX 4090 with 8 GB of memory." });
+  assert.equal(briefExcerpt(a), result);
+  assert.equal(dailyBrief([b], { now, tips: [{ ...tip, id: "b", quote: "for experimentation" }] }).picks[0].ai, false);
+  const industry = story("archive", { lane: "Industry", title: "『昔の作品』の配信サービス",
+    summary: "古い作品を後に残すため。売上はすべて過去の作品のデジタル化に充てられる予定" });
+  const pick = dailyBrief([industry], { now }).picks[0];
+  assert.equal(pick.text, "売上はすべて過去の作品のデジタル化に充てられる予定");
+  assert.equal(pick.subject, "昔の作品 streaming");
+  for (const summary of ["なんと映画本編の制作陣が再集結。", "ますます盛り上がりを見せる。", "告知の詳細はこちらから…", "映像を保存するため。", "尺は23秒。"]) {
+    assert.equal(dailyBrief([story("a", { summary })], { now }).picks.length, 0);
+  }
 });
 
 test("exclude archived saves and disabled sources, deduplicate leads and recover an eligible alternate", () => {
@@ -100,7 +160,8 @@ test("excerpts preserve the original language, skip boilerplate and avoid other 
   assert.equal(briefExcerpt(story("a", { summary: "Story a" })), "");
   assert.equal(briefExcerpt(story("a", { source: "3D人", summary: "3D人-3dnchu-" })), "");
   assert.equal(briefExcerpt(story("a", { cluster_size: 2 })), "");
-  assert.equal(briefExcerpt(story("a", { summary: "🎬".repeat(200) })), "🎬".repeat(138) + "…");
+  assert.equal(briefExcerpt(story("a", { summary: "🎬".repeat(200) })), "");
+  assert.equal(briefExcerpt(story("a", { summary: "This sequence ".repeat(16) + "cannot be distributed." })), "");
   assert.equal(briefExcerpt(story("a", { summary: "本日ソフトが公開されました。WindowsとLinuxに対応しています。" })),
     "WindowsとLinuxに対応しています。");
 });

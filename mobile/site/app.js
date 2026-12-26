@@ -11,12 +11,12 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v35";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v35";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v35";
-import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v35";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v35";
-import { FeedList } from "./feed-list.mjs?v=20261227-v35";
+} from "./domain.mjs?v=20261227-v36";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v36";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v36";
+import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v36";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v36";
+import { FeedList } from "./feed-list.mjs?v=20261227-v36";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -1451,7 +1451,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v35").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v36").catch(() => {}));
 }
 
 installLanguage(() => {

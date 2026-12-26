@@ -54,7 +54,16 @@ body:has(.daily-brief[open]) { overflow: hidden; }
 .brief-body { padding: 18px 24px 24px; }
 .brief-overview { flex-wrap: wrap; gap: 6px; margin-bottom: 14px; font-size: 13px; color: var(--brief-muted); }
 .brief-overview strong { color: var(--ink); }
+.brief-mix { width: 100%; margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--brief-muted, var(--muted)); }
 .brief-focus { width: 100%; margin: 4px 0 0; color: var(--ink); font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.brief-focus small { display: block; margin-bottom: 3px; color: var(--brief-muted, var(--muted)); font-size: 11px; }
+.brief-focus .brief-link { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; font-weight: 700; }
+.brief-focus .brief-link:hover { text-decoration-thickness: 2px; }
+.brief-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.brief-coverage { width: 100%; color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
+.brief-coverage summary { padding-block: 5px; line-height: 1.6; cursor: pointer; }
+.brief-coverage summary strong { font-size: 13px; margin-inline-end: 4px; }
+.brief-coverage a { display: block; margin-block: 8px; text-decoration: underline; text-underline-offset: 3px; }
 .brief-story { padding: 14px 0; border-top: 1px solid var(--line); }
 .brief-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--brief-muted); font-size: 12px; }
 .brief-meta strong { display: inline-flex; gap: 6px; align-items: center; flex: none; color: var(--ink); }

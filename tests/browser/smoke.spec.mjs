@@ -895,6 +895,13 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     const tip = { id: article.id, quote: "real-time scenes", ja: "Unreal Engineでリアルタイム描画の手順を試せます。",
       en: "Follow the rendering workflow for a real-time scene." };
     payload.reading_tips = [tip];
+    const other = payload.articles.find(row => row.id === "smoke-blender-article");
+    const comparison = {
+      ja: "リアルタイム描画の手順と、制作向けの光とマテリアルの調整を比較できます。",
+      en: "Compare real-time rendering with a production lighting workflow.",
+      sources: [{ id: article.id, quote: tip.quote }, { id: other.id, quote: "material workflow" }],
+    };
+    payload.brief_leads = [comparison];
     await page.route("**/feed.json", route => route.fulfill({ json: payload }));
     await page.goto(url + "?lang=ja");
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
@@ -908,6 +915,10 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     await launch.click();
     const dialog = page.locator("#daily-brief");
     await expect(dialog).toHaveAccessibleName("今日の要点");
+    await expect(dialog.locator(".brief-focus")).toContainText("AIによる比較");
+    await expect(dialog.locator(".brief-focus")).toContainText(comparison.ja);
+    await expect(dialog.locator(".brief-focus a").nth(0)).toHaveAttribute("href", article.url);
+    await expect(dialog.locator(".brief-focus a").nth(1)).toHaveAttribute("href", other.url);
     await expect(dialog.locator(".brief-story").first()).toContainText("AI要約");
     await expect(dialog.getByRole("link", { name: tip.ja })).toHaveAttribute("href", article.url);
     await expect(dialog.getByText(article.title, { exact: true })).toBeHidden();
@@ -915,6 +926,7 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     await expect(dialog.getByText(article.title, { exact: true })).toBeVisible();
     await dialog.locator(".brief-close").click();
     await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator("#brief-preview .brief-focus")).toContainText(comparison.ja);
     await expect(page.locator("#brief-preview .brief-peek").first()).toContainText("AI要約");
     await expect(page.locator("#brief-preview .brief-peek").last()).toContainText("抜粋");
     await page.setViewportSize({ width: 320, height: 690 });
@@ -930,6 +942,9 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     await expect(pin).toHaveAccessibleName("Unpin " + article.title);
     await launch.click();
     await expect(dialog.getByRole("link", { name: tip.en })).toHaveAttribute("href", article.url);
+    await expect(dialog.locator(".brief-focus")).toContainText(comparison.en);
+    await dialog.locator('[data-period="yesterday"]').click();
+    await expect(dialog.locator(".brief-focus")).toHaveCount(0);
     await dialog.locator(".brief-close").click();
     await button.click();
     await page.locator('[data-view="pinned"]').click();

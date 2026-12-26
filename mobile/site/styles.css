@@ -1107,7 +1107,8 @@ body.source-manager-open { overflow: hidden; }
   .brief-panel .eyebrow span { background: #769727; }
   .brief-panel h2 { margin: 4px 0 12px; font: 400 25px/1.2 var(--font-display); letter-spacing: -.03em; }
   .brief-peek { border-top: 1px solid var(--line); padding: 12px 0; }
-  .brief-peek .brief-link { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }
+  .brief-panel .brief-focus { margin: 8px 0 12px; line-height: 1.6; }
+  .brief-peek .brief-link { font-size: 14px; }
   .brief-panel button { width: 100%; min-height: 42px; margin-top: 6px; border: none; border-radius: 10px; background: var(--dark); color: var(--acid); font-size: 13px; font-weight: 700; }
   .brief-panel button span { margin-left: 4px; }
   .mobile-boundary { margin: 0; }
