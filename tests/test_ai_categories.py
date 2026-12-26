@@ -57,6 +57,41 @@ class AiCategoriesTests(unittest.TestCase):
         self.assertEqual(ai.classify(feed(*rows), conflicting, offline), feed(*rows))
         self.assertEqual(ai.classify(feed(*rows), {}, offline), feed(*rows))
 
+    def test_account_checks_shopping_offers_and_published_code_keep_their_local_lane(self):
+        rows = [
+            story(1, title="Steamで開発者の本人確認が高速化。審査遅れ解消に期待", summary="登録時の確認が数分に短縮"),
+            story(2, title="Steam developer identity verification now takes minutes", summary=""),
+            story(3, title="新春の福箱2027は元日から。PC全11モデルの価格と構成を紹介", summary="先着で販売"),
+            story(4, title="PCパーツの福袋、抽選の応募方法と中身が公開", summary=""),
+            story(5, title="開発終了のゲームのソースコードをGitHubで公開", summary="Unreal Engineのプロジェクトを配布",
+                  lane="Tech & Development", story_type=ai.TOOLS, story_type_source="rules"),
+        ]
+        original = feed(*rows)
+        bad_cache = {ai.cache_key(ai.evidence_for(row)): label for row, label in
+                     zip(rows, [ai.TOOLS, ai.TOOLS, ai.BUSINESS, ai.BUSINESS, ai.NEWS])}
+        for cache in ({}, bad_cache):
+            self.assertEqual(ai.review_queue(original, cache), ({}, []))
+            self.assertEqual(ai.classify(original, cache, lambda *a, **kw: self.fail("Unneeded call")), original)
+        for ending in ("。", "！", "!", "、制作に活用可能"):
+            with self.subTest(ending=ending):
+                row = {**rows[-1], "title": rows[-1]["title"] + ending}
+                self.assertIsNone(ai.review_priority(row, ai.evidence_for(row)))
+
+    def test_related_tools_revenue_and_code_mentions_can_still_be_reviewed(self):
+        rows = [
+            story(1, title="開発者の本人確認を自動化するSDK公開", summary="連携機能を追加"),
+            story(2, title="新春福袋の売上高を発表", lane="Business", summary=""),
+            story(3, title="ゲームのソースコードが見つかり、開発が再始動", summary="復刻予定",
+                  lane="Tech & Development", story_type=ai.TOOLS),
+            story(4, title="ゲームのソースコードをGitHubで公開しないと表明", summary="",
+                  lane="Tech & Development", story_type=ai.TOOLS),
+            story(5, title="Studio never released its source code on GitHub", summary="",
+                  lane="Tech & Development", story_type=ai.TOOLS),
+        ]
+        for row in rows:
+            with self.subTest(title=row["title"]):
+                self.assertIsNotNone(ai.review_priority(row, ai.evidence_for(row)))
+
     def test_backfill_uses_only_existing_batch_space_for_uncached_uncertain_stories(self):
         old = (NOW - timedelta(days=3)).isoformat()
         stale = story(40, published_at=(NOW - timedelta(days=8)).isoformat())
