@@ -714,6 +714,9 @@ class MobileExportTests(unittest.TestCase):
             self.assertIn(f"from {specifier}", javascript)
             self.assertIn(specifier, worker)
         self.assertIn(f'from "./domain.mjs?v={version}"', selector)
+        self.assertIn(f'import("./pairing.mjs?v={version}")', javascript)
+        for name in ("pin-sync.mjs", "pairing.mjs"):
+            self.assertIn(f'"./{name}?v={version}"', worker)
         self.assertIn(f'daily-brief.css?v={version}', html)
         self.assertIn(f'daily-brief.css?v={version}', worker)
         self.assertIn('fetch("./feed.json", { cache: "no-cache", credentials: "omit", signal: controller.signal })', javascript)

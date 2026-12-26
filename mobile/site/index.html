@@ -8,10 +8,10 @@
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=20261227-v36" />
-    <link rel="stylesheet" href="./daily-brief.css?v=20261227-v36" />
+    <link rel="stylesheet" href="./styles.css?v=20261227-v37" />
+    <link rel="stylesheet" href="./daily-brief.css?v=20261227-v37" />
     <title>CG Signal Mobile</title>
-    <script src="./app.js?v=20261227-v36" type="module"></script>
+    <script src="./app.js?v=20261227-v37" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#story-list">Skip to stories</a>
@@ -97,12 +97,37 @@
         </header>
 
         <section id="pin-tools" class="pin-tools" aria-label="Pin backups" hidden>
+          <details id="pin-sync" class="pin-sync" hidden>
+            <summary><strong>Sync devices</strong> <span id="sync-state">This browser only</span></summary>
+            <p id="sync-how">Create a code on one device and enter it on the other. Both sets of pins are combined. Future pins and removals sync automatically.</p>
+            <p id="sync-private">Only encrypted pins go to Cloudflare. Use a code from your own device. Anyone with the code can read and change these pins.</p>
+            <div class="pin-actions">
+              <button id="sync-create" type="button">Create code</button>
+              <button id="sync-enter" type="button" aria-expanded="false" aria-controls="sync-form">Enter code</button>
+              <button id="sync-retry" type="button" hidden>Sync now</button>
+              <button id="sync-leave" type="button" hidden>Disconnect this browser</button>
+            </div>
+            <form id="sync-form" hidden>
+              <label for="sync-input">Code from your other device</label>
+              <input id="sync-input" autocomplete="off" autocapitalize="characters" maxlength="32" required spellcheck="false" placeholder="ABCD-EFGH-JKLM-NPQR-STUV" />
+              <button type="submit" id="sync-join">Pair and combine pins</button>
+            </form>
+            <div id="sync-invite" hidden>
+              <p>On your other device, choose Pinned → Sync devices → Enter code. The code works once for 10 minutes.</p>
+              <output id="sync-code"></output>
+              <div class="pin-actions">
+                <button type="button" id="sync-copy">Copy code</button>
+                <button type="button" id="sync-cancel">Cancel code</button>
+              </div>
+            </div>
+            <p id="sync-message" role="status" aria-live="polite"></p>
+          </details>
           <div class="pin-actions">
             <button id="backup-pins" type="button">Back up pins</button>
             <button id="restore-pins" type="button">Restore pins</button>
             <input id="pin-file" type="file" accept=".json,application/json" hidden />
           </div>
-          <p>Saved in this browser. Restore adds missing pins from a backup without replacing yours.</p>
+          <p>Restore adds missing pins without replacing yours. Unpaired pins stay in this browser.</p>
           <p id="pin-coverage"></p>
           <details id="missing-pins" hidden>
             <summary>Manage pins without links</summary>
@@ -161,8 +186,8 @@
         <section class="mobile-boundary" aria-label="Mobile edition privacy">
           <span aria-hidden="true">◎</span>
           <div>
-            <strong>Public feed, private reading</strong>
-            <p>Updates keep pins in this browser. Open Pinned to back them up before clearing site data or switching devices. The private catalog has separate bookmarks.</p>
+            <strong>Your pins</strong>
+            <p>Updates keep pins in this browser. To sync with another browser or make a backup, open Pinned. The private catalog has separate bookmarks.</p>
             <p><a href="https://cg-signal-catalog-staging.hattedpuppet.workers.dev/" target="_blank" rel="noopener noreferrer">Open private cloud catalog</a></p>
             <button type="button" id="export-links" disabled>Export pinned links</button>
             <button type="button" id="export-pins">Export pinned article IDs</button>

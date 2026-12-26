@@ -542,6 +542,9 @@ test("private mobile reader has the original controls and synchronizes saves wit
     await expect(page.getByRole("heading", { name: "What is worth a look" })).toBeVisible();
     const cards = page.locator(".story-card:not(.skeleton)");
     await expect(cards).toHaveCount(2);
+    await expect(page.locator("#pin-sync")).toHaveCount(0);
+    assert.ok(!await page.evaluate(() => performance.getEntriesByType("resource")
+      .some(entry => /pairing\.mjs|pin-sync\.mjs|cg-signal-pin-sync\./.test(entry.name))));
     await page.locator("[data-language-toggle]").click();
     await expect(page.locator('.catalog-links [download]')).toHaveText("保存した記事を書き出す");
     await expect(page.locator('.catalog-links [href="./catalog/saved/restore"]')).toHaveText("保存した記事を復元");

@@ -29,8 +29,8 @@ test("public reader revalidates redirected feeds through its service worker", as
   });
   const files = new Map();
   for (const [dir, names] of Object.entries({
-    "mobile/site": ["index.html", "app.js", "feed-list.mjs", "styles.css", "sw.js", "manifest.json"],
-    static: ["domain.mjs", "mobile-view.mjs", "daily-brief.mjs", "daily-brief.css", "language.mjs", "pins.mjs", "icon-192.png", "icon-512.png"],
+    "mobile/site": ["index.html", "app.js", "feed-list.mjs", "pairing.mjs", "styles.css", "sw.js", "manifest.json"],
+    static: ["domain.mjs", "mobile-view.mjs", "daily-brief.mjs", "daily-brief.css", "language.mjs", "pins.mjs", "pin-sync.mjs", "icon-192.png", "icon-512.png"],
   })) {
     for (const name of names) files.set("/" + name, readFileSync(new URL(`../../${dir}/${name}`, import.meta.url)));
   }

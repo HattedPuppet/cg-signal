@@ -52,7 +52,7 @@ And is actively interested in:
   technical research.
 - Preserve useful material through saving and durable history.
 - Make accumulated learning searchable through structured queries.
-- Keep personal data private and local, require no account inside CG Signal,
+- Keep personal data local by default, require no account inside CG Signal,
   and remain free of ongoing API or SaaS costs.
 - Make ranking understandable rather than presenting a black-box feed.
 - Provide an always-available mobile reading surface without requiring the
@@ -63,8 +63,8 @@ And is actively interested in:
 - Replacing publishers' full articles or bypassing their websites.
 - Building a general-purpose social-media reader.
 - Ingesting paid APIs such as the X API.
-- Requiring cloud hosting for the desktop application or storing personal
-  state in a hosted service.
+- Requiring cloud hosting for the desktop application or transmitting pins
+  to a hosted service before the reader opts into sync.
 - Requiring an account inside the reader, advertising, or behavioral tracking.
 - Automatically publishing, messaging, or sharing content externally.
 
@@ -250,8 +250,11 @@ And is actively interested in:
   Tech, offer separate views for tutorials, updates and research. Keep category,
   source and publication windows, including the last 24 hours, in the drawer.
 - Retain pinned links in the public reader after updates and feed rollover.
-  Keep them local to the browser, warn at capacity, and support both a
+  Keep local copies, warn at capacity, and support both a
   plain-text export and a restorable backup that preserves existing pins.
+- Offer one-time pairing between public phone and desktop browsers for
+  encrypted sync. Combine existing pins, propagate additions and removals,
+  retry after reconnect, and preserve each local copy on disconnect.
 - Provide a persistent fast-jump action that lands on the first visible article
   rather than animating to the document origin.
 - Let each phone enable or disable hosted sources independently, storing the
@@ -262,8 +265,8 @@ And is actively interested in:
 - Support Android home-screen installation and retain the most recently opened
   feed for temporary offline access.
 - Keep History, Learning Library, and saved state exclusive to the
-  desktop application. Mobile pins and source enablement are
-  device-local and do not sync to desktop.
+  Windows application. The public desktop and phone views share pins only
+  after pairing. Source preferences stay in each browser.
 
 ### Feed status and degraded feeds
 
