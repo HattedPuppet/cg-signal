@@ -49,7 +49,15 @@ test("public reader revalidates redirected feeds through its service worker", as
   try {
     await once(release.listen(0, "127.0.0.1"), "listening");
     await once(reader.listen(0, "127.0.0.1"), "listening");
+    await page.addInitScript(() => {
+      // An unrelated cache must not be swallowed on activation or used
+      // for offline navigation to the language-specific reader.
+      window.otherCache = caches.open("unrelated").then(async cache => {
+        await cache.put("./?lang=ja", new Response("other app", { headers: { "Content-Type": "text/html" } }));
+      });
+    });
     await page.goto(`http://127.0.0.1:${reader.address().port}/`);
+    await page.evaluate(() => window.otherCache);
     await expect(page.locator("#story-list")).toContainText("Release 1");
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const refresh = page.locator("#refresh-feed");
@@ -75,6 +83,7 @@ test("public reader revalidates redirected feeds through its service worker", as
     await page.reload();
     await expect(page.locator("#story-list")).toContainText("Release 2");
     await expect(page.locator("#update-status")).toContainText("オフライン版");
+    expect(await page.evaluate(() => caches.has("unrelated"))).toBe(true);
     await page.locator(".bottom-nav [data-open-brief]").click();
     await expect(page.getByRole("dialog", { name: "今日の要点" })).toContainText("この期間は要点をまとめられる本文がまだありません");
   } finally {

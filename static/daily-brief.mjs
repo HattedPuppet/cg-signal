@@ -143,7 +143,7 @@ function note({ article, text, subject, ai }, compact = false) {
   const meta = node("div", "brief-meta");
   const lane = LANES.get(article.lane);
   meta.append(node("strong", `brief-${lane.toLowerCase()}`, t(lane)), node("span", "", article.source));
-  if (!compact) meta.append(node("small", "", ai ? t("AI note", "AI要約") : t("Excerpt", "抜粋")));
+  meta.append(node("small", "", ai ? t("AI note", "AI要約") : t("Excerpt", "抜粋")));
   const link = sourceLink(article, text);
   if (subject) link.prepend(node("b", "", subject + " · "));
   link.title = article.title;

@@ -132,6 +132,9 @@ const elements = {
   exportLinks: document.querySelector("#export-links"),
   pinTools: document.querySelector("#pin-tools"),
   pinCoverage: document.querySelector("#pin-coverage"),
+  missingPins: document.querySelector("#missing-pins"),
+  missingPin: document.querySelector("#missing-pin"),
+  unpinMissing: document.querySelector("#unpin-missing"),
   pinResult: document.querySelector("#pin-result"),
   backupPins: document.querySelector("#backup-pins"),
   restorePins: document.querySelector("#restore-pins"),
@@ -297,7 +300,55 @@ elements.exportLinks?.addEventListener("click", () => {
 
 const PIN_READ_WARNING = "Could not read stored pins. Changes are paused to protect them. Check browser permissions and reload.";
 const PIN_WRITE_WARNING = "This browser could not save your pins. Back up pins before reloading, then check available storage.";
+
+function renderMissingPins() {
+  const { missingPins, missingPin, unpinMissing } = elements;
+  missingPins.hidden = state.pinned.size === state.pinLinks.size;
+  if (missingPins.hidden) missingPins.open = false;
+  if (!missingPins.open) return;
+  const selected = missingPin.value;
+  const options = [new Option(t("Choose an ID"), "")];
+  for (const id of state.pinned) {
+    if (!state.pinLinks.has(id)) options.push(new Option(id, id, false, id === selected));
+  }
+  missingPin.replaceChildren(...options);
+  unpinMissing.disabled = !missingPin.value;
+}
+
 if (!privateCatalogMode) {
+  elements.missingPins.addEventListener("toggle", renderMissingPins);
+  elements.missingPin.addEventListener("change", () => {
+    elements.unpinMissing.disabled = !elements.missingPin.value;
+  });
+  elements.unpinMissing.addEventListener("click", () => {
+    const id = elements.missingPin.value;
+    if (!id || !confirm(t(`Remove the pin for article ID ${id}?`, `記事ID「${id}」のピンを外しますか？`))) return;
+    // A feed refresh or a second tab may have recovered the link since
+    // the selection. Only remove a still-unresolved ID, never a linked pin.
+    if (!syncStoredPins()) {
+      elements.pinResult.textContent = t(state.pinReadError ? PIN_READ_WARNING : PIN_WRITE_WARNING);
+      return;
+    }
+    if (!state.pinned.has(id) || state.pinLinks.has(id) || state.pendingPayload?.articles.some(row => row.id === id)) {
+      elements.pinResult.textContent = t("This pin changed. Nothing was removed.", "ピンの状態が変わったため、解除しませんでした。");
+      render();
+      return;
+    }
+    const next = new Set(state.pinned);
+    next.delete(id);
+    try {
+      localStorage.setItem(storageKeys.pinned, JSON.stringify([...next]));
+    } catch {
+      elements.pinResult.textContent = t("Could not save this change. Your pins are unchanged.", "保存できなかったため、ピンを変更しませんでした。");
+      return;
+    }
+    state.pinned = next;
+    state.pinLimitReached = false;
+    showBookmarkToast("");
+    elements.pinResult.textContent = t("Removed one ID-only pin.", "IDのみのピンを1件解除しました。");
+    render();
+    renderFeedNotice({ offline: state.feedCached });
+  });
   window.addEventListener("storage", event => {
     if (event.storageArea !== localStorage || (event.key !== null && event.key !== storageKeys.pinned && event.key !== storageKeys.pinLinks)) return;
     syncStoredPins();
@@ -620,6 +671,7 @@ function render(options = {}) {
   elements.pinnedTotal.textContent = view.pinnedCount;
   if (!privateCatalogMode) {
     elements.pinTools.hidden = state.view !== "pinned";
+    if (state.view === "pinned") renderMissingPins();
     elements.backupPins.disabled = !state.pinned.size;
     const missing = state.pinned.size - state.pinLinks.size;
     const hidden = state.pinLinks.size - articles.length;

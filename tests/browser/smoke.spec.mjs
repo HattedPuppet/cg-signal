@@ -156,11 +156,15 @@ test("desktop dashboard serves and persists the fixture workflow", async ({ page
   await expect(cards.first()).toContainText("Unreal Engine Rendering Techniques");
   await page.locator("[data-language-toggle]").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.locator("#sidebar-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#sidebar-toggle")).toHaveAccessibleName("ナビゲーションを開く");
+  await expect(page.locator("#sidebar-toggle")).toHaveAttribute("title", "ナビゲーションを開く");
   await expect(page.locator("#search-input")).toHaveValue("Unreal");
   await expect(page.locator("[data-open-brief]")).toHaveText("今日の要点");
   await expect(cards.first()).toContainText("レンダリング・シェーダー");
   await expect(cards.first()).toContainText("Unreal Engine Rendering Techniques");
   await page.locator("[data-language-toggle]").click();
+  await expect(page.locator("#sidebar-toggle")).toHaveAccessibleName("Show navigation panel");
   await page.locator("[data-open-brief]").click();
   const brief = page.getByRole("dialog", { name: "Daily brief" });
   await expect(brief.locator(".brief-story")).toHaveCount(2);
@@ -910,6 +914,10 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     await dialog.locator("summary").click();
     await expect(dialog.getByText(article.title, { exact: true })).toBeVisible();
     await dialog.locator(".brief-close").click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator("#brief-preview .brief-peek").first()).toContainText("AI要約");
+    await expect(page.locator("#brief-preview .brief-peek").last()).toContainText("抜粋");
+    await page.setViewportSize({ width: 320, height: 690 });
     await page.goto(url);
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
     await expect(pin).toHaveAttribute("aria-pressed", "true");
@@ -993,6 +1001,43 @@ test.describe("mobile pinned links", () => {
     await page.locator('[data-pin-id="smoke-unreal-article"]').click();
     await page.locator('[data-pin-id="smoke-blender-article"]').click();
     await expect(page.locator('[data-pin-id="smoke-blender-article"]')).toHaveAttribute("aria-pressed", "true");
+    await expectCleanBrowser(guards);
+  });
+
+  test("a full ID-only restore can free one slot by explicit confirmation, even without article cards", async ({ page }) => {
+    const guards = await installBrowserGuards(page);
+    const ids = Array.from({ length: 1500 }, (_, i) => "archived-" + i);
+    const data = { kind: "cg-signal-legacy-saved", version: 1, article_ids: ids };
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pinned")));
+    await page.goto(fixtureUrls.mobile_url);
+    await page.locator('[data-view="pinned"]').click();
+    await page.locator("#pin-file").setInputFiles({
+      name: "legacy.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
+    });
+    await expect(page.locator("#pin-coverage")).toContainText("1500 saved by ID only");
+    await expect(page.locator("#story-list .story-card")).toHaveCount(0);
+    await page.locator("#missing-pins summary").click();
+    const select = page.locator("#missing-pin");
+    const unpin = page.locator("#unpin-missing");
+    await expect(unpin).toBeDisabled();
+    await select.selectOption("archived-9");
+    page.once("dialog", dialog => dialog.dismiss());
+    await unpin.click();
+    expect(await stored()).toEqual(ids);
+    let confirmation;
+    page.once("dialog", async dialog => {
+      confirmation = dialog.message();
+      await dialog.accept();
+    });
+    await unpin.click();
+    expect(confirmation).toContain("archived-9");
+    await expect(page.locator("#pin-coverage")).toContainText("1499 saved by ID only");
+    await expect(unpin).toBeDisabled();
+    await page.locator('[data-view="latest"]').click();
+    await page.locator('[data-pin-id="smoke-unreal-article"]').click();
+    await page.reload();
+    expect(await stored()).toEqual([...ids.filter(id => id !== "archived-9"), "smoke-unreal-article"]);
+    await expect(page.locator('[data-pin-id="smoke-unreal-article"]')).toHaveAttribute("aria-pressed", "true");
     await expectCleanBrowser(guards);
   });
 

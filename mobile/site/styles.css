@@ -1032,6 +1032,13 @@ body.source-manager-open { overflow: hidden; }
 .pin-tools p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
 .pin-tools p:empty { display: none; }
 .pin-tools #pin-result { font-weight: 650; color: var(--ink); }
+#missing-pins { margin-top: 8px; font-size: 13px; }
+#missing-pins summary { cursor: pointer; font-weight: 650; }
+#missing-pins label { display: block; margin-block: 12px 4px; }
+.missing-pin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.missing-pin-actions select, .missing-pin-actions button { min-width: 0; max-width: 100%; min-height: 42px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--paper); color: var(--ink); }
+.missing-pin-actions select { flex: 1 1 180px; font-size: 16px; }
+.missing-pin-actions button:disabled { opacity: .5; }
 .bookmark-toast:not(:empty) {
   position: fixed;
   z-index: 210;

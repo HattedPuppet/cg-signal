@@ -33,10 +33,13 @@ self.addEventListener("fetch", (event) => {
         return response;
       })
       .catch(async () => {
-        const cached = await caches.match(event.request);
+        // An older worker can finish a request after activation. Read only
+        // this release, even when other apps share the site's Cache Storage.
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(event.request);
         if (!cached && event.request.mode === "navigate" &&
             url.pathname === new URL("./", self.location.href).pathname) {
-          return (await caches.match("./")) || Response.error();
+          return (await cache.match("./")) || Response.error();
         }
         if (!cached) return Response.error();
         if (!url.pathname.endsWith("/feed.json")) return cached;

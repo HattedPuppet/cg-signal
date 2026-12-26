@@ -1206,13 +1206,17 @@ function setSidebarOpen(open, { focus = false } = {}) {
   elements.appShell.classList.toggle("sidebar-closed", !state.sidebarOpen);
   document.querySelector("#desktop-sidebar").inert = !state.sidebarOpen;
   localStorage.setItem(storageKeys.sidebar, state.sidebarOpen ? "1" : "0");
+  renderSidebarToggle();
+  if (focus) elements.sidebarToggle.focus();
+}
+
+function renderSidebarToggle() {
   elements.sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen));
   const label = t(state.sidebarOpen ? "Hide navigation panel" : "Show navigation panel");
   elements.sidebarToggle.setAttribute("aria-label", label);
   elements.sidebarToggle.title = label;
   const icon = elements.sidebarToggle.querySelector("[data-sidebar-toggle-icon]");
   if (icon) icon.textContent = state.sidebarOpen ? "‹" : "›";
-  if (focus) elements.sidebarToggle.focus();
 }
 
 function sidebarInteractionIsInternal(target) {
@@ -1786,6 +1790,7 @@ async function initialize() {
 }
 
 installLanguage(() => {
+  renderSidebarToggle();
   if (state.payload) {
     renderFeedTime(state.payload);
     renderSources(state.payload.sources || []);

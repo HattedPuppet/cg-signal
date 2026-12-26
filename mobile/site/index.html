@@ -104,6 +104,15 @@
           </div>
           <p>Saved in this browser. Restore adds missing pins from a backup without replacing yours.</p>
           <p id="pin-coverage"></p>
+          <details id="missing-pins" hidden>
+            <summary>Manage pins without links</summary>
+            <p>Older backups can contain IDs without titles or URLs. Back up your pins before removing an ID.</p>
+            <label for="missing-pin">Article ID</label>
+            <div class="missing-pin-actions">
+              <select id="missing-pin"></select>
+              <button id="unpin-missing" type="button" disabled>Unpin this ID</button>
+            </div>
+          </details>
           <p id="pin-result" role="status"></p>
         </section>
         <div id="tech-sections" role="group" aria-label="Technical articles" hidden>

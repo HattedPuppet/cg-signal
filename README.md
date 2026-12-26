@@ -181,6 +181,8 @@ without replacing existing ones. Keep the file private as it lists your
 reading choices. Links point to publisher sites and omit full articles and
 images. **Export pinned links** still produces plain text. Older ID-only
 exports restore IDs and recover links when the article is available locally.
+Use **Manage pins without links** in Pinned to select and confirm removal
+of an individual unmatched ID if you need space.
 
 Source selection never requires opening a separate discovery panel. The optional
 **Manage sources** sheet is only for hiding or restoring sources on this device.
