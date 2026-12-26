@@ -108,7 +108,9 @@ test("closed or denied previews and non-commercial licenses cannot imply availab
     assert.equal(dailyBrief([a, story("b", { title })], { now }).production, null, title);
   }
   assert.equal(industry(["サービス終了へ", "メンテナンス終了", "大型アプデ配信"]).articles.length, 3);
-  assert.equal(industry(["開発中止", "新スタジオ設立", "制作会社を買収"]).articles.length, 3);
+  for (const stop of ["開発中止", "新作の開発を中止"]) {
+    assert.equal(industry([stop, "新スタジオ設立", "制作会社を買収"]).articles.length, 3);
+  }
   assert.equal(industry(["New playable demo", "Closed beta starts tomorrow", "Early access announced"]).articles.length, 3);
 });
 

@@ -20,7 +20,7 @@ const promotion = /(?:%|％)\s*(?:オフ|OFF)|セール(?:中|開催|情報|対�
 const filler = /^(?:https?:|続きを読む|Read more\b|[」』]|本[記事稿]+では|今回は|ここでは|この記事では|詳しくは|詳しく見て|左が|右が|画像は|上図|下図)|SNSでは.*声が|なんと|盛り上がり|見逃せない|お見逃しなく|ご覧ください|乞うご期待|公式映像を.*編集|詳細は.*記事|話題となって|ぜひ|learn more\b|find out more|check (?:it|them) out|shared some details/iu;
 const comparable = s => clean(s).normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 const negated = /でき(?:な|ません)|しません|していな|ではな|未対応|非対応|不可能|取りやめ|見送り|否定|\b(?:not|cannot|never|unable|unsupported|doesn['’]t|can['’]t)\b/iu;
-const uncertain = /見送|撤回|誤報|デマ|噂|禁止|不可|ない|ません|(?:予定|計画)[はがも]?[な無]し|(?<!開発)中止|\b(?:no (?:plans?|longer|more|commercial|open[ -]source)|rumou?rs?|denies|cancelled|canceled|forbidden|prohibited|won['’]t|isn['’]t)\b/iu;
+const uncertain = /見送|撤回|誤報|デマ|噂|禁止|不可|ない|ません|(?:予定|計画)[はがも]?[な無]し|(?<!開発を?)中止|\b(?:no (?:plans?|longer|more|commercial|open[ -]source)|rumou?rs?|denies|cancelled|canceled|forbidden|prohibited|won['’]t|isn['’]t)\b/iu;
 
 // feeds.py stores 900 Unicode code points. At that boundary a condition
 // can be missing even if the tail looks like a complete RSS description.
