@@ -716,7 +716,7 @@ class MobileExportTests(unittest.TestCase):
             self.assertIn(specifier, worker)
         self.assertIn(f'from "./domain.mjs?v={version}"', selector)
         self.assertIn(f'import("./pairing.mjs?v={version}")', javascript)
-        for name in ("pin-sync.mjs", "pairing.mjs"):
+        for name in ("pin-sync.mjs", "pairing.mjs", "devices.mjs"):
             self.assertIn(f'"./{name}?v={version}"', worker)
         self.assertIn('fetch("./feed.json", { cache: "no-cache", credentials: "omit", signal: controller.signal })', javascript)
         self.assertNotIn("reload(", javascript)
@@ -858,6 +858,7 @@ class MobileExportTests(unittest.TestCase):
             self.assertIn(rule, csp.split("; "))
         self.assertNotRegex(csp, r"unsafe-|\*|data:|blob:")
         self.assertIn("https://cg-signal-pin-sync.hattedpuppet.workers.dev/v1/", csp)
+        self.assertIn("https://cg-signal-pin-sync.hattedpuppet.workers.dev/v2/", csp)
         self.assertEqual((public / "_redirects").read_text(encoding="utf-8").splitlines(), [
             "/feed.json https://hattedpuppet.github.io/cg-signal/feed.json 302",
             "/thumbnails/* https://hattedpuppet.github.io/cg-signal/thumbnails/:splat 302",
