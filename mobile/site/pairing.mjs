@@ -42,6 +42,7 @@ export function installPairing({ readPins, savePins }) {
   const el = name => root.querySelector("#sync-" + name);
   if (!crypto.subtle) return;
   let linked = false, busy = false, queued = false, erasing = false, reason = "", message = "";
+  let optOut = false, tabOnly = false;
   let offer, pending, roster = [], rosterLabel = "", timer, debounce, lastSuccess = 0, generation = 0;
 
   function state() {
@@ -79,9 +80,9 @@ export function installPairing({ readPins, savePins }) {
   }
 
   function paint() {
-    let session, cleanup = false;
+    let session, cleanup = optOut;
     try {
-      const raw = state();
+      const raw = optOut ? DISCONNECTING : state();
       cleanup = raw === DISCONNECTING;
       linked = raw !== null && !cleanup;
       if (linked) session = readSession(raw);
@@ -119,6 +120,8 @@ export function installPairing({ readPins, savePins }) {
       button.disabled = busy && button !== el("leave") && button !== el("stop") && button !== el("clean");
     }
     el("message").textContent = cleanup ? (erasing ? t("Removing device key…", "端末の鍵を削除中…") :
+      tabOnly ? t("Sync stopped in this tab. Allow browser storage and retry before reloading. Other tabs may still sync.",
+        "このタブの同期を停止しました。ほかのタブは同期する場合があります。再読み込みの前に保存を許可して再試行してください。") :
       t("Sync is off. Retry to finish removing this browser’s device key.", "同期は停止しました。再試行してこのブラウザの鍵を削除してください。")) :
       reason && message === "removed" ? t("Device removed. ", "端末を削除しました。") + problem(reason) :
       reason ? problem(reason) :
@@ -167,32 +170,43 @@ export function installPairing({ readPins, savePins }) {
   }
 
   function paused() {
-    return reason === "revoked" || reason === "expired";
+    return optOut || reason === "revoked" || reason === "expired";
   }
 
   async function finishDisconnect() {
     if (erasing) return;
-    erasing = true;
-    paint();
-    try {
-      await erasePairingKeys(() => state() === DISCONNECTING);
-      if (state() === DISCONNECTING) localStorage.removeItem(SESSION);
-    } catch { /* the durable marker keeps sync off and offers a retry */ }
-    finally { erasing = false; paint(); }
-  }
-
-  function disconnect() {
-    let legacy = false;
-    try {
-      const raw = state();
-      try { legacy = Boolean(readSession(raw)?.key); } catch { /* clear pairing keys even with a damaged checkpoint */ }
-      // A durable marker replaces all access metadata synchronously. Other
-      // tabs and reloads must stay offline until IndexedDB confirms deletion.
-      if (legacy) localStorage.removeItem(SESSION);
-      else localStorage.setItem(SESSION, DISCONNECTING);
-    } catch { reason = "local"; paint(); return; }
+    // Stop timers and queued work before touching either storage API. Even
+    // if both reject changes, this tab must never resume on focus or edits.
+    erasing = optOut = true;
+    tabOnly = false;
     stopped();
-    if (!legacy) void finishDisconnect();
+    let previous, legacy = false;
+    try {
+      previous = state();
+      legacy = previous !== DISCONNECTING && Boolean(readSession(previous)?.key);
+    } catch { /* a damaged checkpoint must not strand the device key */ }
+    if (previous !== DISCONNECTING) {
+      try { localStorage.setItem(SESSION, DISCONNECTING); }
+      catch {
+        // Quota errors can block writes while removals still work.
+        try { localStorage.removeItem(SESSION); }
+        catch { tabOnly = true; }
+      }
+    }
+    try {
+      if (!legacy) await erasePairingKeys(() => {
+        // Protect any fresh pairing started in another tab after a fallback
+        // removal. A blocked localStorage must not prevent IndexedDB cleanup.
+        try {
+          const raw = state();
+          return raw === null || raw === DISCONNECTING || (tabOnly && raw === previous);
+        } catch { return true; }
+      });
+      const raw = state();
+      if (raw === DISCONNECTING || (tabOnly && raw === previous)) localStorage.removeItem(SESSION);
+      optOut = state() !== null;
+    } catch { /* leave sync off and show a retry until cleanup succeeds */ }
+    finally { erasing = false; paint(); }
   }
 
   async function sync(mode, intent, intended, target) {
@@ -334,6 +348,7 @@ export function installPairing({ readPins, savePins }) {
   }
 
   async function run(mode = "refresh", target) {
+    if (optOut) return;
     if (busy) { queued = true; return; }
     const intent = generation;
     clearTimeout(timer);
@@ -406,7 +421,7 @@ export function installPairing({ readPins, savePins }) {
         "メイン端末の同期を解除すると、端末の管理ができなくなります。ピンは手元に残り、ほかの端末の同期は続きます。解除しますか？") :
       t("Stop syncing in this browser? Its pins will stay here. Other devices will keep syncing.",
         "このブラウザの同期を解除しますか？ ピンは手元に残り、ほかの端末の同期は続きます。");
-    if (confirm(question)) disconnect();
+    if (confirm(question)) void finishDisconnect();
   });
 
   window.addEventListener("storage", event => {

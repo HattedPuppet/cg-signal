@@ -1059,6 +1059,81 @@ test("blocked device storage never falls back to a plaintext key or changes loca
   } finally { await page.close(); }
 });
 
+for (const blocked of ["writes", "writes and removals"]) {
+  test("disconnect does not resume automatically when storage blocks " + blocked, async ({ browser }) => {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    const guard = await installBrowserGuards(page);
+    const { fetcher } = pinStoreFixture(pinWorker, new URL(readerSite).origin);
+    const requests = [];
+    try {
+      await localReader(page, readerSite);
+      await page.route(syncSite + "**", async route => {
+        const request = route.request();
+        requests.push(new URL(request.url()).pathname);
+        const response = await fetcher(request.url(), {
+          method: request.method(), headers: await request.allHeaders(), body: request.postDataBuffer() || undefined,
+        });
+        await route.fulfill({
+          status: response.status, headers: Object.fromEntries(response.headers),
+          body: response.body ? Buffer.from(await response.arrayBuffer()) : undefined,
+        });
+      });
+      await page.goto(readerSite + "?lang=en");
+      await page.locator('[data-pin-id="smoke-blender-article"]').click();
+      await page.locator('[data-view="pinned"]').click();
+      await page.locator("#pin-sync summary").click();
+      await page.locator("#sync-create").click();
+      await page.locator("#sync-cancel").click();
+      await expect(page.locator("#sync-invite")).toBeHidden();
+      expect(await deviceKeyCount(page)).toBe(1);
+      await page.evaluate(all => {
+        const { setItem, removeItem } = Storage.prototype;
+        const clear = IDBObjectStore.prototype.clear;
+        window.restoreStorage = () => {
+          Object.assign(Storage.prototype, { setItem, removeItem });
+          IDBObjectStore.prototype.clear = clear;
+        };
+        const reject = () => { throw new DOMException("Quota exceeded", "QuotaExceededError"); };
+        Storage.prototype.setItem = reject;
+        if (all) {
+          Storage.prototype.removeItem = reject;
+          IDBObjectStore.prototype.clear = reject;
+        }
+      }, blocked !== "writes");
+      const count = requests.length;
+      page.once("dialog", dialog => dialog.accept());
+      await page.locator("#sync-leave").click();
+      if (blocked === "writes") {
+        await expect(page.locator("#sync-state")).toHaveText("This browser only");
+        expect(await deviceKeyCount(page)).toBe(0);
+      } else {
+        await expect(page.locator("#sync-message")).toContainText("in this tab");
+        await expect(page.locator("#sync-clean")).toBeVisible();
+        await expect(page.locator("#sync-retry")).toBeHidden();
+      }
+      await page.evaluate(async () => {
+        window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("online"));
+        await new Promise(resolve => setTimeout(resolve, 450));
+        window.restoreStorage();
+      });
+      expect(requests.length).toBe(count);
+      if (blocked !== "writes") await page.locator("#sync-clean").click();
+      await expect(page.locator("#sync-state")).toHaveText("This browser only");
+      expect(await deviceKeyCount(page)).toBe(0);
+      expect(await page.evaluate(() => localStorage.getItem("cg-signal-mobile:pin-sync-v1"))).toBeNull();
+      await page.reload();
+      await expect(page.locator("#pinned-total")).toHaveText("1");
+      expect(requests.length).toBe(count);
+      await expectCleanBrowser(guard);
+    } finally { await page.close(); }
+  });
+}
+
+test("optional pairing retains approved identities when the very first merge is too large", async ({ browser }) => {
+  await pairingScenario(browser, { initialOverflow: true });
+});
+
 test("optional pairing requires matching approval and protects existing pins after device removal", async ({ browser }) => {
   await pairingScenario(browser);
 });
@@ -1081,7 +1156,7 @@ function deviceKeyCount(page) {
   }));
 }
 
-async function pairingScenario(browser, { loseFirstReply = false, fullList = false } = {}) {
+async function pairingScenario(browser, { loseFirstReply = false, fullList = false, initialOverflow = false } = {}) {
   const mobile = await browser.newPage({ ...PIXEL_7, viewport: { width: 320, height: 690 }, serviceWorkers: "block" });
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
   const { fetcher } = pinStoreFixture(pinWorker, new URL(readerSite).origin);
@@ -1126,6 +1201,14 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
       await expect(page.locator("#sync-state")).toHaveText("このブラウザのみ");
     }
     expect(requests).toHaveLength(0);
+    if (initialOverflow) {
+      await desktop.evaluate(() => {
+        const key = "cg-signal-mobile:pinned";
+        const ids = JSON.parse(localStorage.getItem(key));
+        while (ids.length < 1500) ids.push("owner-" + ids.length);
+        localStorage.setItem(key, JSON.stringify(ids));
+      });
+    }
     await desktop.locator("#sync-create").click();
     await expect(desktop.locator("#sync-code")).toBeVisible();
     const first = await desktop.locator("#sync-code").textContent();
@@ -1164,12 +1247,29 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
     await expect(desktop.locator("#sync-check")).toHaveText(await mobile.locator("#sync-check").textContent());
     await resume(mobile);
     await expect(mobile.locator("#pinned-total")).toHaveText("1");
-    await expect(desktop.locator("#pinned-total")).toHaveText("1");
+    if (!initialOverflow) await expect(desktop.locator("#pinned-total")).toHaveText("1");
     expect(await session(mobile)).toBeNull();
     expect(requests.some(r => r.path === "/v2/write")).toBe(false);
     await desktop.locator("#sync-approve").click();
     await expect(desktop.locator("#sync-invite")).toBeHidden();
     await resume(mobile);
+    if (initialOverflow) {
+      await expect(mobile.locator("#sync-message")).toContainText("1,500");
+      const id = (await session(mobile)).device.slice(0, 8);
+      await expect(desktop.locator("#sync-devices")).toContainText(id);
+      await expect(mobile.locator("#sync-stop")).toBeHidden();
+      await expect(mobile.locator("#sync-id")).toContainText(id);
+      await mobile.reload();
+      await open(mobile);
+      await expect(mobile.locator("#sync-message")).toContainText("1,500");
+      await expect(mobile.locator("#sync-id")).toContainText(id);
+      const count = page => page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pinned")).length);
+      expect(await count(desktop)).toBe(1500);
+      expect(await count(mobile)).toBe(1);
+      expect(requests.some(r => r.path === "/v2/write")).toBe(false);
+      for (const guard of guards) await expectCleanBrowser(guard);
+      return;
+    }
     if (loseFirstReply) {
       await expect(mobile.locator("#sync-message")).toContainText("同期できませんでした");
       expect(interrupted).toBe(true);

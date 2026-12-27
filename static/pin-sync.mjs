@@ -171,11 +171,16 @@ export async function exchange({ session, channel, read, checkpoint, commit, fet
       revision = versionOf(response);
       const bytes = await channel.open(response);
       const remote = decodeSnapshot(bytes);
-      merged = reconcile(session?.ids ?? [], before, remote, session?.pending);
-      if (onVerified) {
-        await onVerified();
-        onVerified = undefined;
+      if (!session) {
+        // Approval is complete even if merging exceeds the local pin limit.
+        // Retain the verified device and show its ID for management. An
+        // empty pending set forces a full read on retry without deleting
+        // remote-only pins or assuming the first merge succeeded.
+        await onVerified?.();
+        session = { ...channel.identity, revision, ids: [], links: 0, pending: [] };
+        checkpoint(session);
       }
+      merged = reconcile(session.ids, before, remote, session.pending);
       upload = JSON.stringify(merged) !== JSON.stringify(remote);
       if (upload) {
         // Anchor the next retry to this local snapshot. A previous change

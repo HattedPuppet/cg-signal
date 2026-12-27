@@ -135,13 +135,17 @@ Each paired client records the IDs being changed before sending a write.
 If an acknowledgement goes missing, the latest local choice for those IDs
 survives a reload. Writers supply the revision. A conflict rereads and
 merges before retrying. Disconnect stops sync immediately, even offline,
-and clears the browser's pairing keys. If browser storage blocks deletion,
-sync stays off after a reload. Use **Retry key removal** to finish cleanup.
+and clears the browser's pairing keys. If key deletion is blocked, the
+reader saves a stop marker and offers **Retry key removal**. If the browser
+blocks both saving and removing the session, only this tab is paused.
+Allow storage and retry before reloading or closing it.
 An unapproved request expires without granting access.
 The active reader checks every minute and on focus, return online or edits.
 An unchanged check returns no snapshot. Missing, unreadable or corrupt
 snapshots and merges above 1,500 IDs or 2 MiB encrypted are never treated as
-an empty list. Sync pauses and the local backup remains available. A sync
+an empty list. Sync pauses and the local backup remains available. Even
+if the very first merge is too large, the approved browser retains its ID
+so it can be identified in the main device's list. A sync
 group expires after 180 days of inactivity. Recovery uses a local backup
 or a device that still holds the pins. Clearing site data removes the key
 and local pins on that browser.
