@@ -79,8 +79,9 @@ These checks cannot prove the interpretation. Without AI the reader can
 still compare named tools that share a workflow and select intact passages.
 
 When a publisher sends a flat list as its entire RSS description, the
-collector keeps a newline between items. This lets the brief quote a
-complete point even when the publisher omits sentence punctuation.
+collector keeps a newline between independent items. The reader normally
+keeps the list together. For Japanese books or talks it can also quote
+a complete teaching point even if the publisher omits sentence punctuation.
 The first refresh after upgrading requests the original feeds again.
 If a publisher is unreachable, the reader can still use its cached stories.
 

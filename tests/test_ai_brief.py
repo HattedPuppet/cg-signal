@@ -136,6 +136,15 @@ class ReadingTipsTests(unittest.TestCase):
         self.assertTrue(brief.validated_lead(lead, items))
         self.assertFalse(brief.validated_lead({**lead, "ja": "どちらも制作に便利な新しいツールです。"}, items))
 
+    def test_unquoted_next_sentence_cannot_establish_a_topic_even_with_a_numeric_start(self):
+        lead = {"sources": [{"id": "a", "quote": TIP["quote"]}, {"id": "b", "quote": "grain positions are recomputed"}],
+                "en": "Both approaches rely on a camera to track motion.",
+                "ja": "どちらの手法もカメラで動きを捉えます。"}
+        for count in ("2", "Two"):
+            second = {"title": "A tool for particles", "excerpt":
+                      f"The grain positions are recomputed at each frame. {count} cameras were used for the demo."}
+            self.assertFalse(brief.validated_lead(lead, {"a": INFO, "b": second}))
+
     def test_lighting_must_be_a_whole_production_term_in_each_story(self):
         lead = {"sources": [{"id": "a", "quote": "soft studio lighting"},
                             {"id": "b", "quote": "the animation studio"}],

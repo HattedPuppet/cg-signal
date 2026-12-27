@@ -55,11 +55,21 @@ export function briefExcerpt(article) {
       /\n|[。.!?]\s*[(（※]?(?:ただし|但し|[^。！？\n]{0,24}(?:に限る|のみ)|(?:if|when|unless|only|except)\b|[^.!\n]{0,40}\bonly\b)/iu.test(summary)) return "";
   if (!summary || headline.includes(clean(summary)) || summary === article.source ||
       (summary.length < 30 && summary.startsWith(article.source + "-"))) return "";
-  const rest = (summary.startsWith(headline) ? summary.slice(headline.length) : summary)
+  const rest = clean(summary.startsWith(headline) ? summary.slice(headline.length) : summary)
     .replace(/^[\s—–:。-]+/u, "").replace(/^\d{4}年\d{1,2}月\d{1,2}日(?:（[^）]+）)?\s*[-–—]\s*/u, "");
   const title = comparable(headline);
+  const passages = rest.split(/(?<=[。！？])(?![』」])\s*|(?<=[.!?])\s+/u);
+  // A bullet is not necessarily an independent assertion. Keep ordinary
+  // lists together. A book or talk can additionally supply an intact
+  // description of what it teaches, never a standalone availability claim.
+  if (summary.includes("\n") && /書籍|教科書|教材|新刊|講座|勉強会|講演|セミナー|チュートリアル/u.test(headline)) {
+    for (const point of summary.split("\n")) {
+      if (/^.{2,}を.{0,52}(?:体系化|解説|実演|比較|検証)[。]?$/u.test(point) &&
+          !/[。！？].|無料|有料|有償|料金|プラン|加入|利用条件|限定|必要|契約/u.test(point)) passages.push(point);
+    }
+  }
   let best = "", high = -1;
-  for (const part of rest.split(/\n+|(?<=[。！？])(?![』」])\s*|(?<=[.!?])\s+/u)) {
+  for (const part of passages) {
     const s = clean(part).replace(/^(?:公式)?(?:の)?紹介動画\s+/u, "");
     const ja = japanese.test(s);
     if (!s || s.length > (ja ? 84 : 139) || s.length < (ja ? 6 : 12) || title.includes(comparable(s)) ||

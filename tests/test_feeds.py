@@ -16,6 +16,9 @@ class FeedParsingTests(unittest.TestCase):
                              ("The plug-in supports commercial use", "if you buy a Pro license."),
                              ("The plug-in supports commercial use", "for paid subscribers only."),
                              ("Commercial use is allowed", "(when a paid plan is active)."),
+                             ("The plug-in supports free redistribution", "for Pro subscribers."),
+                             ("The tool supports 4K export", "A paid subscription is required."),
+                             ("動画素材の書き出しが可能", "別途有償プランへの加入が必要"),
                              ("生成した素材は商用利用が可能", "有料版に限る"),
                              ("素材は自由に配布できる", "（有料会員のみ）"),
                              ("商用利用が可能", "ただし有料版に限る")):

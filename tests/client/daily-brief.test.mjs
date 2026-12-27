@@ -108,6 +108,20 @@ test("a commercial permission is never quoted without the following condition", 
   }
 });
 
+test("bullets cannot turn qualified features into standalone claims even if the conditions are unfamiliar", () => {
+  for (const [claim, terms] of [
+    ["The plug-in supports free redistribution", "for Pro subscribers."],
+    ["The tool supports 4K export", "A paid subscription is required."],
+    ["動画素材の書き出しが可能", "別途有償プランへの加入が必要"],
+    ["The tool supports a new export format", "as part of the Studio Plus bundle."],
+  ]) {
+    for (const title of ["Software update", "映像制作の講座"]) {
+      const result = briefExcerpt(story("tool", { title, summary: claim + "\n" + terms }));
+      assert.ok(!result || result === claim + " " + terms, result);
+    }
+  }
+});
+
 test("a complete first point and its tip survive when only the next list item was clipped", () => {
   const first = "水面のレンダリングには単体のGPUだけで対応可能";
   const row = story("water", { summary: first + "\n" + "🎬".repeat(899 - first.length) });

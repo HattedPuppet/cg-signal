@@ -34,7 +34,7 @@ WORKFLOW = re.compile(r"書き出|別々に|復元|動きのある|不要|に限
                       r"export|without|requires?|instead of|supports?", re.I)
 MEASURE = re.compile(r"(?:RTX|RX)\s*\d{4}|\d[\d.,]*\s*(?:倍|万粒|GB|fps|台|秒|%|％|話|億|million|hours?)", re.I)
 FILLER = re.compile(r"なんと|ますます|お見逃しなく|ぜひ|話題となって|check it out|find out more", re.I)
-SENTENCE_BREAK = re.compile(r"\n+|(?<=[。！？])(?![」』])\s*|(?<=[.!?])\s+(?!\d)")
+SENTENCE_BREAK = re.compile(r"\n+|(?<=[。！？])(?![」』])\s*|(?<=[.!?])\s+")
 
 # Require a concrete common use for a comparison. A platform, vendor, or
 # generic term such as "3D" could otherwise connect almost any two stories.

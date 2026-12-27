@@ -152,8 +152,10 @@ def strip_markup(value: str) -> str:
 
 
 LIST_CONTINUATION = re.compile(
-    r"^(?:※|ただし|但し|例外|条件[:：]|(?:if|when|unless|except|provided that|but|subject to)\b)"
-    r"|に限(?:る|り|られ|定)|のみ|限定(?:です|とな|[。）」]|$)|\b(?:only|limited to|conditional on)\b",
+    r"^(?:※|ただし|但し|例外|(?:if|when|unless|except|for|provided that|but|subject to)\b)"
+    r"|に限|のみ|限定|除く|条件|別途|有料|有償|加入|契約|会員|必要|要登録|ライセンス"
+    r"|\b(?:only|limited to|conditional on|paid|requires?|required|subscriptions?|subscribers?|"
+    r"membership|licen[cs]es?|restricted|fees?)\b",
     re.I,
 )
 
