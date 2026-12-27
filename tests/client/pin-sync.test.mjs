@@ -99,6 +99,30 @@ function device(ids, server, seed = generateSeed()) {
   return view;
 }
 
+test("an approved browser can reload and undo its first write without losing remote-only pins", async () => {
+  for (const delivered of [true, false]) {
+    const server = snapshotServer();
+    const main = device(["owner"], server);
+    await main.sync();
+    const phone = device(["phone", "keep"], server, main.seed);
+    await assert.rejects(phone.sync(async (url, init) => {
+      if (!url.endsWith("/write")) return server(url, init);
+      const saved = readSession(phone.json);
+      assert.deepEqual(saved.ids, ["phone", "keep"]);
+      assert.deepEqual(saved.pending.sort(), ["keep", "phone"]);
+      assert.equal(saved.group, readSession(main.json).group);
+      if (delivered) await server(url, init);
+      throw new Error("lost first reply");
+    }, true), /lost first reply/);
+    const reloaded = device(["keep"], server, phone.seed);
+    reloaded.json = phone.json;
+    await reloaded.sync();
+    assert.equal(readSession(reloaded.json).pending, undefined);
+    await main.sync();
+    for (const view of [reloaded, main]) assert.deepEqual(view.file.article_ids.sort(), ["keep", "owner"]);
+  }
+});
+
 test("an offline undo survives a lost acknowledgement, reload and retry in either direction", async () => {
   for (const original of [[], ["a"]]) {
     const server = snapshotServer();

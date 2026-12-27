@@ -1,11 +1,12 @@
 import { t } from "./language.mjs?v=20261227-v42";
 import { exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261227-v42";
 import {
-  approve, cancelOffer, checkDeviceStorage, deviceChannel, deviceFromSeed, devices, forgetDevice, generateSeed,
+  approve, cancelOffer, checkDeviceStorage, deviceChannel, deviceFromSeed, devices, erasePairingKeys, forgetDevice, generateSeed,
   loadDevice, makeOffer, requestPair, revoke, saveDevice, withdrawRequest,
 } from "./devices.mjs?v=20261227-v42";
 
 const SESSION = "cg-signal-mobile:pin-sync-v1";
+const DISCONNECTING = "erase-pairing-keys";
 
 function problem(reason) {
   switch (reason) {
@@ -40,7 +41,7 @@ export function installPairing({ readPins, savePins }) {
   const root = document.querySelector("#pin-sync");
   const el = name => root.querySelector("#sync-" + name);
   if (!crypto.subtle) return;
-  let linked = false, busy = false, queued = false, reason = "", message = "";
+  let linked = false, busy = false, queued = false, erasing = false, reason = "", message = "";
   let offer, pending, roster = [], rosterLabel = "", timer, debounce, lastSuccess = 0, generation = 0;
 
   function state() {
@@ -78,24 +79,26 @@ export function installPairing({ readPins, savePins }) {
   }
 
   function paint() {
-    let session;
+    let session, cleanup = false;
     try {
       const raw = state();
-      linked = raw !== null;
-      session = readSession(raw);
+      cleanup = raw === DISCONNECTING;
+      linked = raw !== null && !cleanup;
+      if (linked) session = readSession(raw);
     } catch (error) { reason = error.message; }
     const match = pending?.match || offer?.waiting?.match;
-    el("state").textContent = reason ? t("Needs attention", "要確認") :
+    el("state").textContent = cleanup ? t("Sync off", "同期オフ") : reason ? t("Needs attention", "要確認") :
       match ? t("Check numbers", "番号を確認") : offer ? t("Waiting for code", "入力待ち") :
       linked ? t("Auto-sync on", "自動同期オン") : t("This browser only");
-    el("how").hidden = el("private").hidden = linked || !!pending;
+    el("how").hidden = el("private").hidden = cleanup || linked || !!pending;
+    el("clean").hidden = !cleanup || erasing;
     el("legacy").hidden = !session?.key;
     el("id").hidden = session?.version !== 2;
     el("id").textContent = session?.version === 2 ?
       (owner(session) ? t("Main device ", "メイン端末 ") : t("This device ", "この端末 ")) + shortId(session.device) : "";
-    el("create").hidden = !!offer || !!pending || (linked && !owner(session));
-    el("enter").hidden = linked || !!pending;
-    if (linked || pending) el("form").hidden = true;
+    el("create").hidden = cleanup || !!offer || !!pending || (linked && !owner(session));
+    el("enter").hidden = cleanup || linked || !!pending;
+    if (cleanup || linked || pending) el("form").hidden = true;
     el("enter").setAttribute("aria-expanded", String(!el("form").hidden));
     el("retry").hidden = el("leave").hidden = !linked;
     el("invite").hidden = !offer && !pending;
@@ -113,16 +116,19 @@ export function installPairing({ readPins, savePins }) {
     el("approve").hidden = !offer?.waiting?.applicant;
     paintDevices(session);
     for (const button of root.querySelectorAll("button")) {
-      button.disabled = busy && button !== el("leave") && button !== el("stop");
+      button.disabled = busy && button !== el("leave") && button !== el("stop") && button !== el("clean");
     }
-    el("message").textContent = reason ? problem(reason) :
-      message === "copied" && !match ? t("Code copied.", "コードをコピーしました。") :
+    el("message").textContent = cleanup ? (erasing ? t("Removing device key…", "端末の鍵を削除中…") :
+      t("Sync is off. Retry to finish removing this browser’s device key.", "同期は停止しました。再試行してこのブラウザの鍵を削除してください。")) :
+      reason && message === "removed" ? t("Device removed. ", "端末を削除しました。") + problem(reason) :
+      reason ? problem(reason) :
+      message === "copied" && !match ? t("Code copied to your clipboard. Keep it private.", "クリップボードにコピーしました。ほかの人には共有しないでください。") :
       message === "copy" && !match ? t("Select and copy the code above.", "上のコードを選択してコピーしてください。") :
       message === "approved" ? t("Device approved.", "端末を承認しました。") :
       message === "removed" ? t("Device removed. The encryption key changed.", "端末を削除し、暗号鍵を更新しました。") :
       message === "closed" ? t("Pairing closed. Create a new code to try again.", "ペアリングを終了しました。再度行うにはコードを発行してください。") :
       message === "left" ? t("Disconnected. Pins are still saved here.", "同期を解除しました。ピンはこの端末に残っています。") :
-      linked && lastSuccess ? t("Last sync ", "最終同期 ") + new Date(lastSuccess).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+      linked && lastSuccess ? t("Last sync ", "最終同期 ") + new Date(lastSuccess).toLocaleTimeString(document.documentElement.lang, { hour: "2-digit", minute: "2-digit" }) : "";
   }
 
   function clearPairing() {
@@ -164,15 +170,29 @@ export function installPairing({ readPins, savePins }) {
     return reason === "revoked" || reason === "expired";
   }
 
+  async function finishDisconnect() {
+    if (erasing) return;
+    erasing = true;
+    paint();
+    try {
+      await erasePairingKeys(() => state() === DISCONNECTING);
+      if (state() === DISCONNECTING) localStorage.removeItem(SESSION);
+    } catch { /* the durable marker keeps sync off and offers a retry */ }
+    finally { erasing = false; paint(); }
+  }
+
   function disconnect() {
-    let device;
+    let legacy = false;
     try {
       const raw = state();
-      try { device = readSession(raw)?.device; } catch { /* permit removal of a damaged session */ }
-      localStorage.removeItem(SESSION);
+      try { legacy = Boolean(readSession(raw)?.key); } catch { /* clear pairing keys even with a damaged checkpoint */ }
+      // A durable marker replaces all access metadata synchronously. Other
+      // tabs and reloads must stay offline until IndexedDB confirms deletion.
+      if (legacy) localStorage.removeItem(SESSION);
+      else localStorage.setItem(SESSION, DISCONNECTING);
     } catch { reason = "local"; paint(); return; }
     stopped();
-    if (device) void forgetDevice(device).catch(() => { reason = "local"; paint(); });
+    if (!legacy) void finishDisconnect();
   }
 
   async function sync(mode, intent, intended, target) {
@@ -188,7 +208,7 @@ export function installPairing({ readPins, savePins }) {
     }
     function read() {
       if (!current()) throw new SyncError("local");
-      const file = readPins(Boolean(session));
+      const file = readPins(original !== null);
       if (!file) throw new SyncError("local");
       return file;
     }
@@ -226,7 +246,7 @@ export function installPairing({ readPins, savePins }) {
     if (pending && (session || mode !== "poll")) return;
     if (["approve", "remove", "create"].includes(mode) && session && !owner(session)) return;
 
-    let device, channel, provisional, onVerified;
+    let device, channel, provisional, onVerified, rosterError;
     try {
       if (session?.version === 2) {
         device = await loadDevice(session.device);
@@ -259,10 +279,22 @@ export function installPairing({ readPins, savePins }) {
         message = mode === "approve" ? "approved" : "removed";
       }
 
-      const next = await exchange({ session, channel, read, fetcher, onVerified,
+      const joining = Boolean(pending);
+      await exchange({ session, channel, read, fetcher, onVerified,
         checkpoint(value) {
           if (!current()) throw new SyncError("local");
           const saved = JSON.stringify(value);
+          if (pending) {
+            // Persist the verified device and a local-only baseline before
+            // sending the first merged write. A lost reply can now resume
+            // even if the user closes this tab or undoes a pin offline.
+            if (!savePins(read(), SESSION, saved)) throw new SyncError("local");
+            original = saved;
+            provisional = undefined;
+            clearPairing();
+            paint();
+            return;
+          }
           try { localStorage.setItem(SESSION, saved); } catch { throw new SyncError("local"); }
           original = saved;
         },
@@ -274,7 +306,7 @@ export function installPairing({ readPins, savePins }) {
         } });
       if (!current()) return;
       lastSuccess = Date.now();
-      if (pending) {
+      if (joining) {
         clearPairing();
         root.querySelector("summary").focus({ preventScroll: true });
         root.scrollIntoView({ block: "center" });
@@ -287,13 +319,18 @@ export function installPairing({ readPins, savePins }) {
         }
         offer = { ...created, device, expires: Date.now() + 600_000 };
       }
-      if (owner(next) && root.open && !offer) {
-        const result = await devices(device, null, fetcher);
-        if (current()) roster = result.list;
-      }
     } finally {
       if (provisional) await forgetDevice(provisional);
+      // A local merge error (including overflow) must not hide the removal
+      // controls for a lost device. The roster requires no local pin data.
+      if (device && owner(session) && current() && root.open && !offer) {
+        try {
+          const result = await devices(device, null, fetcher);
+          if (current()) roster = result.list;
+        } catch (error) { rosterError = error; }
+      }
     }
+    if (rosterError) throw rosterError;
   }
 
   async function run(mode = "refresh", target) {
@@ -304,7 +341,9 @@ export function installPairing({ readPins, savePins }) {
     if (mode !== "poll") message = "";
     paint();
     try {
-      const intended = identity(readSession(state()));
+      const raw = state();
+      if (raw === DISCONNECTING) return;
+      const intended = identity(readSession(raw));
       const work = () => sync(mode, intent, intended, target);
       if (navigator.locks) await navigator.locks.request(SESSION, work);
       else await work();
@@ -350,6 +389,7 @@ export function installPairing({ readPins, savePins }) {
   el("enter").addEventListener("click", () => {
     el("form").hidden = !el("form").hidden;
     if (!el("form").hidden) el("input").focus();
+    else el("input").value = "";
     paint();
   });
   el("form").addEventListener("submit", event => {
@@ -357,6 +397,7 @@ export function installPairing({ readPins, savePins }) {
     if (el("input").value.trim()) void run("join");
   });
   el("retry").addEventListener("click", () => run());
+  el("clean").addEventListener("click", finishDisconnect);
   el("leave").addEventListener("click", () => {
     let main;
     try { main = owner(readSession(state())); } catch { /* allow local disconnect */ }
@@ -370,7 +411,7 @@ export function installPairing({ readPins, savePins }) {
 
   window.addEventListener("storage", event => {
     if (event.key !== SESSION && event.key !== null) return;
-    if (event.newValue == null) { stopped(); return; }
+    if (event.newValue == null || event.newValue === DISCONNECTING) { stopped(); return; }
     if (pending) stopped();
     reason = message = "";
     paint();

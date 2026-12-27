@@ -134,8 +134,10 @@ removals since the acknowledged set are applied to the current remote copy.
 Each paired client records the IDs being changed before sending a write.
 If an acknowledgement goes missing, the latest local choice for those IDs
 survives a reload. Writers supply the revision. A conflict rereads and
-merges before retrying. Disconnect removes the local key even while
-offline. An unapproved request expires without granting access.
+merges before retrying. Disconnect stops sync immediately, even offline,
+and clears the browser's pairing keys. If browser storage blocks deletion,
+sync stays off after a reload. Use **Retry key removal** to finish cleanup.
+An unapproved request expires without granting access.
 The active reader checks every minute and on focus, return online or edits.
 An unchanged check returns no snapshot. Missing, unreadable or corrupt
 snapshots and merges above 1,500 IDs or 2 MiB encrypted are never treated as

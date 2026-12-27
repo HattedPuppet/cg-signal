@@ -177,7 +177,7 @@ export async function exchange({ session, channel, read, checkpoint, commit, fet
         onVerified = undefined;
       }
       upload = JSON.stringify(merged) !== JSON.stringify(remote);
-      if (upload && session) {
+      if (upload) {
         // Anchor the next retry to this local snapshot. A previous change
         // may now be confirmed by the read, so undoing it after a second
         // lost reply must be compared with the most recent local state.
@@ -185,7 +185,9 @@ export async function exchange({ session, channel, read, checkpoint, commit, fet
         // override the server. Both lists stay bounded, even on many retries.
         const changed = new Set(remote.article_ids);
         for (const id of merged.article_ids) if (!changed.delete(id)) changed.add(id);
-        session = { ...session, ids: before.article_ids, links: before.links.length, pending: [...changed] };
+        // The first approved write may also lose its reply. Its baseline
+        // must exclude pins this browser has not yet received.
+        session = { ...channel.identity, revision, ids: before.article_ids, links: before.links.length, pending: [...changed] };
         checkpoint(session);
       }
     }

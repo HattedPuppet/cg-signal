@@ -53,6 +53,15 @@ async function storeKey(mode, operation) {
 
 export const forgetDevice = id => storeKey("readwrite", store => store.delete(id));
 
+// There is one sync profile per reader origin. This store contains only
+// pairing seeds. Pins and pin metadata live separately in localStorage.
+export function erasePairingKeys(stillDisconnected) {
+  return storeKey("readwrite", store => {
+    if (!stillDisconnected()) throw new SyncError("local");
+    return store.clear();
+  });
+}
+
 export async function checkDeviceStorage() {
   await storeKey("readwrite", store => store.count());
 }

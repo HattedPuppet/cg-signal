@@ -1060,6 +1060,28 @@ test("blocked device storage never falls back to a plaintext key or changes loca
 });
 
 test("optional pairing requires matching approval and protects existing pins after device removal", async ({ browser }) => {
+  await pairingScenario(browser);
+});
+
+test("optional pairing recovers from a missed first acknowledgement and an offline undo across reload", async ({ browser }) => {
+  await pairingScenario(browser, { loseFirstReply: true });
+});
+
+test("optional pairing allows removal at the pin limit and retries local key deletion after a storage error", async ({ browser }) => {
+  await pairingScenario(browser, { fullList: true });
+});
+
+function deviceKeyCount(page) {
+  return page.evaluate(() => new Promise(resolve => {
+    const db = indexedDB.open("cg-signal-pairing");
+    db.onsuccess = () => {
+      const lookup = db.result.transaction("keys").objectStore("keys").count();
+      lookup.onsuccess = () => { resolve(lookup.result); db.result.close(); };
+    };
+  }));
+}
+
+async function pairingScenario(browser, { loseFirstReply = false, fullList = false } = {}) {
   const mobile = await browser.newPage({ ...PIXEL_7, viewport: { width: 320, height: 690 }, serviceWorkers: "block" });
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
   const { fetcher } = pinStoreFixture(pinWorker, new URL(readerSite).origin);
@@ -1067,8 +1089,10 @@ test("optional pairing requires matching approval and protects existing pins aft
   let releaseStatus;
   const statusGate = new Promise(resolve => { releaseStatus = resolve; });
   const guards = [];
+  let interrupted = false, reconnected = false;
   async function relay(route) {
     const request = route.request(), path = new URL(request.url()).pathname;
+    if (interrupted && !reconnected && request.frame().page() === mobile) return route.abort("internetdisconnected");
     const headers = await request.allHeaders();
     const body = request.postDataBuffer() || undefined;
     if (request.method() !== "OPTIONS") {
@@ -1076,6 +1100,10 @@ test("optional pairing requires matching approval and protects existing pins aft
       if (path === "/v2/devices") await statusGate;
     }
     const response = await fetcher(request.url(), { method: request.method(), headers, body });
+    if (loseFirstReply && !interrupted && path === "/v2/write" && request.method() === "POST" && response.status === 204) {
+      interrupted = true;
+      return route.abort("internetdisconnected");
+    }
     await route.fulfill({
       status: response.status, headers: Object.fromEntries(response.headers),
       body: response.body ? Buffer.from(await response.arrayBuffer()) : undefined,
@@ -1142,6 +1170,30 @@ test("optional pairing requires matching approval and protects existing pins aft
     await desktop.locator("#sync-approve").click();
     await expect(desktop.locator("#sync-invite")).toBeHidden();
     await resume(mobile);
+    if (loseFirstReply) {
+      await expect(mobile.locator("#sync-message")).toContainText("同期できませんでした");
+      expect(interrupted).toBe(true);
+      const checkpoint = await session(mobile);
+      expect(checkpoint.ids).toEqual(["smoke-unreal-article"]);
+      expect(checkpoint.pending).toEqual(checkpoint.ids);
+      await mobile.locator('[data-pin-id="smoke-unreal-article"]').click();
+      await expect(mobile.locator("#pinned-total")).toHaveText("0");
+      await mobile.reload();
+      await open(mobile);
+      await expect(mobile.locator("#sync-message")).toContainText("同期できませんでした");
+      reconnected = true;
+      await mobile.locator("#sync-retry").click();
+      await expect.poll(async () => (await session(mobile)).pending).toBeUndefined();
+      expect((await session(mobile)).device).toBe(checkpoint.device);
+      await desktop.locator("#sync-retry").click();
+      for (const page of [desktop, mobile]) {
+        await expect.poll(async () => (await session(page)).ids).toEqual(["smoke-blender-article"]);
+        await expect(page.locator("#pinned-total")).toHaveText("1");
+        await expect(page.locator('[data-pin-id="smoke-blender-article"]')).toHaveAttribute("aria-pressed", "true");
+      }
+      for (const guard of guards) await expectCleanBrowser(guard);
+      return;
+    }
     await expect(mobile.locator("#sync-state")).toHaveText("自動同期オン");
     await expect(mobile.locator("#pinned-total")).toHaveText("2");
     const phone = await session(mobile), main = await session(desktop);
@@ -1160,6 +1212,58 @@ test("optional pairing requires matching approval and protects existing pins aft
     await expect(desktop.locator("#sync-devices")).toContainText(phone.device.slice(0, 8));
     await resume(desktop);
     await expect(desktop.locator("#pinned-total")).toHaveText("2");
+    if (fullList) {
+      const pinned = "cg-signal-mobile:pinned";
+      await desktop.evaluate(k => {
+        const ids = JSON.parse(localStorage.getItem(k));
+        while (ids.length < 1500) ids.push("local-" + ids.length);
+        localStorage.setItem(k, JSON.stringify(ids));
+      }, pinned);
+      await mobile.evaluate(k => {
+        const ids = JSON.parse(localStorage.getItem(k));
+        localStorage.setItem(k, JSON.stringify([...ids, "remote-only"]));
+      }, pinned);
+      await mobile.locator("#sync-retry").click();
+      await expect.poll(async () => (await session(mobile)).ids).toContain("remote-only");
+      // A fresh owner tab must be able to remove a lost device even though
+      // the two collections cannot be combined without exceeding the limit.
+      await desktop.reload();
+      await open(desktop);
+      await expect(desktop.locator("#sync-message")).toContainText("1,500");
+      await expect(desktop.locator("#sync-devices")).toContainText(phone.device.slice(0, 8));
+      desktop.once("dialog", dialog => dialog.accept());
+      await desktop.locator("#sync-devices button").click();
+      await expect(desktop.locator("#sync-management")).toBeHidden();
+      await mobile.locator("#sync-retry").click();
+      await expect(mobile.locator("#sync-message")).toContainText("アクセスは停止");
+
+      // Damaged checkpoint metadata must not strand an owner credential.
+      // Simulate blocked IndexedDB deletion, then retry from a fresh page.
+      expect(await deviceKeyCount(desktop)).toBe(1);
+      await desktop.evaluate(() => {
+        const k = "cg-signal-mobile:pin-sync-v1";
+        const old = JSON.parse(localStorage.getItem(k));
+        localStorage.setItem(k, JSON.stringify({ ...old, links: -1 }));
+        IDBObjectStore.prototype.clear = () => { throw new DOMException("Blocked", "SecurityError"); };
+      });
+      desktop.once("dialog", dialog => dialog.accept());
+      await desktop.locator("#sync-leave").click();
+      await expect(desktop.locator("#sync-clean")).toBeVisible();
+      await expect(desktop.locator("#sync-state")).toHaveText("同期オフ");
+      const stopped = requests.length;
+      await desktop.reload();
+      await open(desktop);
+      await expect(desktop.locator("#sync-create")).toBeHidden();
+      await expect(desktop.locator("#sync-message")).toContainText("再試行");
+      await desktop.locator("#sync-clean").click();
+      await expect(desktop.locator("#sync-state")).toHaveText("このブラウザのみ");
+      expect(await deviceKeyCount(desktop)).toBe(0);
+      expect(await session(desktop)).toBeNull();
+      expect(await desktop.evaluate(k => JSON.parse(localStorage.getItem(k)).length, pinned)).toBe(1500);
+      expect(requests.length).toBe(stopped);
+      for (const guard of guards) await expectCleanBrowser(guard);
+      return;
+    }
     await desktop.locator('[data-pin-id="smoke-unreal-article"]').click();
     await expect.poll(() => requests.filter(entry => entry.path === "/v2/write").length).toBe(2);
     await mobile.reload();
@@ -1185,13 +1289,7 @@ test("optional pairing requires matching approval and protects existing pins aft
     await expect(mobile.locator("#sync-state")).toHaveText("This browser only");
     await expect(mobile.locator("#pinned-total")).toHaveText("1");
     expect(await session(mobile)).toBeNull();
-    await expect.poll(() => mobile.evaluate(async () => new Promise(resolve => {
-      const db = indexedDB.open("cg-signal-pairing");
-      db.onsuccess = () => {
-        const lookup = db.result.transaction("keys").objectStore("keys").count();
-        lookup.onsuccess = () => { resolve(lookup.result); db.result.close(); };
-      };
-    }))).toBe(0);
+    await expect.poll(() => deviceKeyCount(mobile)).toBe(0);
     const before = requests.length;
     await mobile.evaluate(() => window.dispatchEvent(new Event("online")));
     await mobile.reload();
@@ -1231,7 +1329,7 @@ test("optional pairing requires matching approval and protects existing pins aft
     await mobile.close();
     await desktop.close();
   }
-});
+}
 
 test.describe("mobile pinned links", () => {
   test.use({ ...PIXEL_7, serviceWorkers: "block" });

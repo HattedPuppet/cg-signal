@@ -28,6 +28,7 @@ const labels = new Map(Object.entries({
   "Sync devices": "端末間で同期", "This browser only": "このブラウザのみ",
   "Create code": "コードを発行", "Enter code": "コードを入力", "Sync now": "今すぐ同期",
   "Disconnect this browser": "この端末の同期を解除", "Code from your other device": "もう一方の端末のコード",
+  "Retry key removal": "鍵の削除を再試行",
   "Request approval": "承認をリクエスト", "Copy code": "コードをコピー", "Cancel code": "コードを無効にする",
   "Numbers match, approve": "番号の一致を確認して承認", "Cancel request": "リクエストを取り消す", "Paired devices": "同期中の端末",
   "Create a code on your main device. Enter it on your other device and compare the numbers. Approval combines your pins and keeps changes in sync.": "メイン端末でコードを発行し、もう一方で入力します。両方の番号を見比べて承認すると、ピンをまとめて自動で同期します。",
