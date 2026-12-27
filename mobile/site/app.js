@@ -11,11 +11,11 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v41";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v41";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v41";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v41";
-import { FeedList } from "./feed-list.mjs?v=20261227-v41";
+} from "./domain.mjs?v=20261227-v42";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v42";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v42";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v42";
+import { FeedList } from "./feed-list.mjs?v=20261227-v42";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -1479,7 +1479,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v41").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v42").catch(() => {}));
 }
 
 installLanguage(() => {
@@ -1492,10 +1492,10 @@ installLanguage(() => {
 });
 loadFeed();
 
-// The private catalog retains its own authenticated storage. Neither it
-// nor an unpaired public reader contacts the optional sync service.
-if (!privateCatalogMode) {
-  import("./pairing.mjs?v=20261227-v41").then(({ installPairing }) => {
+// Only the dedicated, top-level site can use a sync credential.
+if (!privateCatalogMode && window.top === window &&
+    location.origin === "https://cg-signal-public.hattedpuppet.workers.dev") {
+  import("./pairing.mjs?v=20261227-v42").then(({ installPairing }) => {
     pinSync = installPairing({
       readPins(linked) {
         if (linked && localStorage.getItem(storageKeys.pinned) === null) return null;
@@ -1515,4 +1515,18 @@ if (!privateCatalogMode) {
     elements.pinResult.textContent = t("Sync is unavailable. You can still use local pins.",
       "同期機能を読み込めません。端末内のピンは引き続き使えます。");
   });
+} else if (!privateCatalogMode) {
+  const notice = document.querySelector("#sync-move");
+  notice.hidden = false;
+  if (location.origin === "https://hattedpuppet.github.io" && window.top === window) {
+    const forget = notice.querySelector("#sync-forget");
+    const key = "cg-signal-mobile:pin-sync-v1";
+    try { forget.hidden = localStorage.getItem(key) === null; } catch { /* read-only storage */ }
+    forget.addEventListener("click", () => {
+      if (!confirm(t("Forget the old sync key on this site? Pins stay in this browser.",
+        "このサイトの旧同期キーを削除しますか？ ピンはブラウザに残ります。"))) return;
+      try { localStorage.removeItem(key); forget.hidden = true; }
+      catch { elements.pinResult.textContent = t("Check browser storage.", "ブラウザの保存設定を確認してください。"); }
+    });
+  }
 }

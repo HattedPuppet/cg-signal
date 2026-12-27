@@ -1,5 +1,5 @@
-const CACHE_NAME = "cg-signal-mobile-v41";
-const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v41", "./app.js?v=20261227-v41", "./domain.mjs?v=20261227-v41", "./feed-list.mjs?v=20261227-v41", "./language.mjs?v=20261227-v41", "./pins.mjs?v=20261227-v41", "./pairing.mjs?v=20261227-v41", "./pin-sync.mjs?v=20261227-v41", "./mobile-view.mjs?v=20261227-v41", "./sw.js?v=20261227-v41", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "cg-signal-mobile-v42";
+const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v42", "./app.js?v=20261227-v42", "./domain.mjs?v=20261227-v42", "./feed-list.mjs?v=20261227-v42", "./language.mjs?v=20261227-v42", "./pins.mjs?v=20261227-v42", "./pairing.mjs?v=20261227-v42", "./pin-sync.mjs?v=20261227-v42", "./devices.mjs?v=20261227-v42", "./mobile-view.mjs?v=20261227-v42", "./sw.js?v=20261227-v42", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
   // The browser's HTTP cache may still contain the previous index even

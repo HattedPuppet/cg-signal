@@ -4,7 +4,7 @@ GitHub Actions still collects RSS and publishes the sanitized feed to GitHub Pag
 
 - Phone: https://cg-signal-catalog-staging.hattedpuppet.workers.dev/
 - Desktop: https://cg-signal-catalog-staging.hattedpuppet.workers.dev/desktop
-- Fallback (public, optional pairing): https://hattedpuppet.github.io/cg-signal/
+- Fallback (public, local pins only): https://hattedpuppet.github.io/cg-signal/
 
 ## Public mobile reader (no login)
 
@@ -14,9 +14,9 @@ https://cg-signal-public.hattedpuppet.workers.dev/ serves static files only. Pin
 
 The sync service is a separate Worker at `cg-signal-pin-sync.hattedpuppet.workers.dev`. Deploy it from `cloudflare/lab` using `cf deploy --mode pin-sync --profile cg-signal-pilot --dry-run`. Check the Worker name, its single SQLite-backed Durable Object class `PinStore` and rate limiter. For the approved release repeat without `--dry-run`. No private catalog, D1 database, API token binding, AI call, scheduled trigger or paid subscription is needed. Do not enable a paid plan if a quota is reached.
 
-The public browser origins are allowed explicitly. A separate high-entropy capability authorizes each encrypted snapshot and invitation. Origin checks alone do not identify a user. The service has a hard bound of 64 active groups, 128 short-lived invitations, and 2 MiB per encrypted group. An IP rate limiter reduces bursts. This is a personal service. A caller who fills all slots can temporarily prevent new pairings. See the [Workers Free limits](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects Free limits](https://developers.cloudflare.com/durable-objects/platform/pricing/). A single visible browser checking every minute makes about 1,440 checks per full day, plus changes, invitation checks and preflights. The quotas are shared across the account. When unavailable, the reader keeps its local copy.
+Only the exact public Cloudflare reader origin receives CORS access. The sync Worker also checks per-device bearer credentials and group membership. New groups allow one active invitation and up to eight devices. The Worker caps new groups at 64 and encrypted snapshots at 2 MiB. Earlier shared-key groups are isolated and cannot add devices. An IP rate limiter reduces bursts. This is a personal service. A caller who fills all slots can temporarily prevent new pairings. See the [Workers Free limits](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects Free limits](https://developers.cloudflare.com/durable-objects/platform/pricing/). A single visible browser checking every minute makes about 1,440 checks per full day, plus changes, invitation checks and preflights. The quotas are shared across the account. When unavailable, the reader keeps its local copy.
 
-Check a fresh pair using disposable browser profiles with synthetic pins. Confirm existing pins combine, removals propagate, and disconnect keeps local data. Never put a real code or access key in deployment logs. To roll back the client, redeploy the previous static release and retain the sync Worker and its object data.
+Deploy the sync Worker before the static files. Keep the existing Durable Object namespace and its object name. With disposable profiles and synthetic pins, verify that the number matches and no pins cross devices until the main browser approves. Check that removal ends access, future edits reach only retained devices and local pins remain available. Never log pairing codes, authorization headers or invitation tokens. For rollback, keep the v2 relay and its data intact. Use a reader compatible with the stored session version. A v1-only reader cannot manage new pairs.
 
 ### Static files
 
@@ -26,7 +26,7 @@ To refresh the public UI from a reviewed checkout with `cloudflare/lab` dependen
 cf="$PWD/cloudflare/lab/node_modules/.bin/cf"
 work=$(mktemp -d) && out="$work/cg-signal-public" && mkdir -p "$out/site" || exit 1
 cp mobile/site/{app.js,index.html,feed-list.mjs,pairing.mjs,manifest.json,styles.css,sw.js} \
-   static/{domain.mjs,mobile-view.mjs,language.mjs,pins.mjs,pin-sync.mjs,favicon.ico,icon-180.png,icon-192.png,icon-512.png} "$out/site/" || exit 1
+   static/{domain.mjs,mobile-view.mjs,language.mjs,pins.mjs,pin-sync.mjs,devices.mjs,favicon.ico,icon-180.png,icon-192.png,icon-512.png} "$out/site/" || exit 1
 cp cloudflare/public/{_headers,_redirects} "$out/site/" || exit 1
 (cd "$out" && "$cf" deploy site --dry-run && grep '"name":"cg-signal-public"' .cloudflare/output/v1/workers/default/worker.config.json)
 # After inspection:

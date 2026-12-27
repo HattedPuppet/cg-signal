@@ -20,7 +20,7 @@ import {
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
-import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v41";
+import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v42";
 
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";
 const cloudMode = Boolean(document.querySelector('meta[name="cg-signal-cloud-desktop"]'));

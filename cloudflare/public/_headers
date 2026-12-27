@@ -1,5 +1,5 @@
 /*
-  Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' https://hattedpuppet.github.io/cg-signal/thumbnails/; connect-src 'self' https://hattedpuppet.github.io/cg-signal/feed.json https://hattedpuppet.github.io/cg-signal/thumbnails/ https://cg-signal-pin-sync.hattedpuppet.workers.dev/v1/; worker-src 'self'; manifest-src 'self'; font-src 'self'
+  Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' https://hattedpuppet.github.io/cg-signal/thumbnails/; connect-src 'self' https://hattedpuppet.github.io/cg-signal/feed.json https://hattedpuppet.github.io/cg-signal/thumbnails/ https://cg-signal-pin-sync.hattedpuppet.workers.dev/v1/ https://cg-signal-pin-sync.hattedpuppet.workers.dev/v2/; worker-src 'self'; manifest-src 'self'; font-src 'self'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer

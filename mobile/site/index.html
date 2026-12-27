@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' https://hattedpuppet.github.io/cg-signal/thumbnails/; connect-src 'self' https://hattedpuppet.github.io/cg-signal/feed.json https://hattedpuppet.github.io/cg-signal/thumbnails/ https://cg-signal-pin-sync.hattedpuppet.workers.dev/v1/; worker-src 'self'; manifest-src 'self'; font-src 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' https://hattedpuppet.github.io/cg-signal/thumbnails/; connect-src 'self' https://hattedpuppet.github.io/cg-signal/feed.json https://hattedpuppet.github.io/cg-signal/thumbnails/ https://cg-signal-pin-sync.hattedpuppet.workers.dev/v1/ https://cg-signal-pin-sync.hattedpuppet.workers.dev/v2/; worker-src 'self'; manifest-src 'self'; font-src 'self'" />
     <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="CG Signal Mobile — a lightweight feed for CG, animation, and game-development news." />
@@ -10,9 +10,9 @@
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=20261227-v41" />
+    <link rel="stylesheet" href="./styles.css?v=20261227-v42" />
     <title>CG Signal Mobile</title>
-    <script src="./app.js?v=20261227-v41" type="module"></script>
+    <script src="./app.js?v=20261227-v42" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#story-list">Skip to stories</a>
@@ -98,10 +98,17 @@
         </header>
 
         <section id="pin-tools" class="pin-tools" aria-label="Pin backups" hidden>
+          <div id="sync-move" hidden>
+            <p>Pins stay in this browser. To sync, back up your pins here and restore them on the dedicated site.</p>
+            <a href="https://cg-signal-public.hattedpuppet.workers.dev/" rel="noreferrer">Open CG Signal for sync</a>
+            <button id="sync-forget" type="button" hidden>Forget old sync key</button>
+          </div>
           <details id="pin-sync" class="pin-sync" hidden>
             <summary><strong>Sync devices</strong> <span id="sync-state">This browser only</span></summary>
-            <p id="sync-how">Create a code on one device and enter it on the other. Both sets of pins are combined. Future pins and removals sync automatically.</p>
-            <p id="sync-private">Only encrypted pins go to Cloudflare. Use a code from your own device. Anyone with the code can read and change these pins.</p>
+            <p id="sync-how">Create a code on your main device. Enter it on your other device and compare the numbers. Approval combines your pins and keeps changes in sync.</p>
+            <p id="sync-private">Creating a code stores an encrypted copy of your pins on Cloudflare. Only pair devices you control.</p>
+            <p id="sync-legacy" hidden>Earlier sync is active. For device controls, sync once, disconnect each trusted browser and pair again. Local pins stay here.</p>
+            <p id="sync-id" hidden></p>
             <div class="pin-actions">
               <button id="sync-create" type="button">Create code</button>
               <button id="sync-enter" type="button" aria-expanded="false" aria-controls="sync-form">Enter code</button>
@@ -111,15 +118,25 @@
             <form id="sync-form" hidden>
               <label for="sync-input">Code from your other device</label>
               <input id="sync-input" autocomplete="off" autocapitalize="characters" maxlength="32" required spellcheck="false" placeholder="ABCD-EFGH-JKLM-NPQR-STUV" />
-              <button type="submit" id="sync-join">Pair and combine pins</button>
+              <button type="submit" id="sync-join">Request approval</button>
             </form>
             <div id="sync-invite" hidden>
-              <p>On your other device, choose Pinned → Sync devices → Enter code. The code works once for 10 minutes.</p>
+              <p id="sync-guide">On your other device, choose Pinned → Sync devices → Enter code. The code works once for 10 minutes.</p>
               <output id="sync-code"></output>
+              <div id="sync-confirm" aria-live="polite" hidden>
+                <output id="sync-check"></output>
+                <p id="sync-compare"></p>
+              </div>
               <div class="pin-actions">
                 <button type="button" id="sync-copy">Copy code</button>
+                <button type="button" id="sync-approve" hidden>Numbers match, approve</button>
                 <button type="button" id="sync-cancel">Cancel code</button>
+                <button type="button" id="sync-stop" hidden>Cancel request</button>
               </div>
+            </div>
+            <div id="sync-management" hidden>
+              <strong>Paired devices</strong>
+              <ul id="sync-devices"></ul>
             </div>
             <p id="sync-message" role="status" aria-live="polite"></p>
           </details>

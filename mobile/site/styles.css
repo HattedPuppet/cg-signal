@@ -1046,6 +1046,15 @@ body.source-manager-open { overflow: hidden; }
 .pin-sync #sync-message { color: var(--ink); font-weight: 600; }
 .pin-sync :is(summary, input, button):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .pin-sync button { cursor: pointer; }
+#sync-move { margin-bottom: 12px; }
+#sync-move a, #sync-forget { display: inline-block; padding: 10px 6px; font-size: 14px; color: var(--ink); text-decoration: underline; }
+#sync-confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--paper); }
+#sync-check { font: 700 24px/1.4 ui-monospace, monospace; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+#sync-approve { background: var(--dark); color: var(--acid); }
+#sync-management { margin-top: 14px; }
+#sync-devices { list-style: none; padding: 0; margin: 4px 0; font-size: 13px; }
+#sync-devices li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; min-height: 44px; border-top: 1px solid var(--line); }
+#sync-devices button { padding: 8px; min-height: 42px; border: 0; text-decoration: underline; color: var(--ink); background: transparent; }
 #missing-pins { margin-top: 8px; font-size: 13px; }
 #missing-pins summary { cursor: pointer; font-weight: 650; }
 #missing-pins label { display: block; margin-block: 12px 4px; }

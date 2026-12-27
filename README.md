@@ -162,25 +162,39 @@ the first visible article without a smooth-scroll delay.
 list rejects new pins and keeps the oldest ones. Check filters and disabled
 sources if an item appears to be missing. Publication windows never hide pins.
 
-**Sync between your phone and PC** is optional. Open the public reader on both.
-On the first, choose **Pinned → Sync devices → Create code**. On the second,
-choose **Pinned → Sync devices → Enter code**, then confirm. A code works once
-within ten minutes. Use only a code you created on your other device. Anyone
-with a valid code can join the group and read or change its pins.
+**Sync between your phone and PC** is optional. Open the
+[public Cloudflare reader](https://cg-signal-public.hattedpuppet.workers.dev/?lang=ja)
+on both devices. No account is needed.
+
+1. On the device you want to manage the others from, choose **Pinned → Sync
+   devices → Create code** (ピン留め → 端末間で同期 → コードを発行).
+   This saves an encrypted copy on Cloudflare. Use the code once within ten minutes.
+2. On your other device choose **Enter code** (コードを入力), enter your code
+   and request approval. Keep both tabs open. Only use a code you created.
+3. Compare the six digits on both screens. Only if they match, approve on
+   the main device. Cancel an unexpected request or a mismatched number.
 
 The first sync combines both lists. New pins and removals sync when online,
 on return to the page and within a minute while open. Offline changes stay
 local until the reader reconnects. **Sync now** checks immediately.
-**Disconnect this browser** stops syncing and leaves the pins on that browser.
-Other paired browsers keep sharing. If a device is lost, disconnect the remaining
-devices and pair them again as a new group. Disconnecting does not revoke
-access to data already received by the old group.
 
-Creating a code starts encrypted storage on a separate Cloudflare Worker.
-The browser keeps the group key in site storage. The server sees opaque
-snapshots and request metadata, including size and timing. The server copy
-expires after 180 days of inactivity. The signed-in catalog and local Windows
-dashboard have independent bookmarks. [Sync details](mobile/README.md#paired-browser-sync).
+**Remove** (端末を削除) on the main device blocks the selected browser and
+changes the encryption key. Match the eight-character ID to the one shown
+on that device. Downloaded pins stay there. **Disconnect this browser** only
+stops local sync. If you lose the main device, disconnect the trusted
+browsers and start a fresh group with them. The old group remains separate.
+
+**Upgrading from earlier sync** requires one fresh pairing for device controls.
+Back up your pins, sync once on trusted devices, then disconnect each and
+follow the steps above. Existing pairs on Cloudflare can keep using their
+previous sync until disconnected. GitHub Pages keeps local pins and exports.
+To move those pins, restore a backup on the Cloudflare site. You can then
+choose **Forget old sync key** on Pages.
+
+The sync service sees encrypted snapshots and request metadata including
+size and timing. Groups expire after 180 days of inactivity. The signed-in
+catalog and local Windows dashboard have independent bookmarks.
+[Sync details](mobile/README.md#paired-browser-sync).
 
 **Keep a backup** even when paired. Clearing site data, browser eviction or
 ending a private browsing session can remove local pins. To keep a copy or

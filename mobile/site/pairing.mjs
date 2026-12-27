@@ -1,5 +1,9 @@
-import { t } from "./language.mjs?v=20261227-v41";
-import { claim, offer, offerPending, cancelOffer, exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261227-v41";
+import { t } from "./language.mjs?v=20261227-v42";
+import { exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261227-v42";
+import {
+  approve, cancelOffer, checkDeviceStorage, deviceChannel, deviceFromSeed, devices, forgetDevice, generateSeed,
+  loadDevice, makeOffer, requestPair, revoke, saveDevice, withdrawRequest,
+} from "./devices.mjs?v=20261227-v42";
 
 const SESSION = "cg-signal-mobile:pin-sync-v1";
 
@@ -15,6 +19,12 @@ function problem(reason) {
       "暗号化したピンが2 MiBを超えました。バックアップしてから件数を減らしてください。");
     case "expired": return t("The synced copy expired. Disconnect and pair again to start a new copy.",
       "同期データの保存期限が切れました。同期を解除してペアリングし直してください。");
+    case "revoked": return t("This browser no longer has access. Your local pins are safe. Disconnect to pair again.",
+      "この端末のアクセスは停止されました。ピンは手元に残ります。同期を解除すると再登録できます。");
+    case "conflict": return t("The group changed. Check your devices and try again.",
+      "同期状況が変わりました。端末を確認して、再度お試しください。");
+    case "capacity": return t("No pairing slots available. A group can have up to eight devices.",
+      "登録できる空きがありません。1グループにつき最大8台までです。");
     case "local": return t("Check browser storage. Sync is paused to protect your pins.",
       "ピン保護のため同期を一時停止しました。ブラウザの保存設定と空き容量を確認してください。");
     default: return t("Could not sync. Local pins are available. Try again when connected.",
@@ -22,187 +32,318 @@ function problem(reason) {
   }
 }
 
+const identity = session => session?.version === 2 ? session.group + "/" + session.device : session?.key;
+const owner = session => session?.version === 2 && session.device === session.group;
+const shortId = id => id.slice(0, 8);
+
 export function installPairing({ readPins, savePins }) {
   const root = document.querySelector("#pin-sync");
   const el = name => root.querySelector("#sync-" + name);
   if (!crypto.subtle) return;
   let linked = false, busy = false, queued = false, reason = "", message = "";
-  let invite = "", checking = "", expires = 0, timer, lastSuccess = 0, generation = 0;
+  let offer, pending, roster = [], rosterLabel = "", timer, debounce, lastSuccess = 0, generation = 0;
 
   function state() {
     try { return localStorage.getItem(SESSION); }
     catch { throw new SyncError("local"); }
   }
 
+  function paintDevices(session) {
+    const visible = owner(session) && roster.length > 1 && roster[0]?.id === session.device;
+    el("management").hidden = !visible;
+    const label = visible ? document.documentElement.lang + roster.map(d => d.id + d.joined).join() : "";
+    if (rosterLabel === label) return;
+    rosterLabel = label;
+    const list = el("devices");
+    list.replaceChildren();
+    if (!visible) return;
+    for (const peer of roster.slice(1)) {
+      const item = document.createElement("li");
+      const date = new Date(peer.joined).toLocaleDateString(document.documentElement.lang);
+      item.textContent = shortId(peer.id) + " · " + date;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = t("Remove", "端末を削除");
+      button.setAttribute("aria-label", button.textContent + " " + shortId(peer.id));
+      button.addEventListener("click", () => {
+        const name = shortId(peer.id);
+        if (confirm(t(`Stop future sync for ${name}? Its downloaded pins will remain. Any open code will close.`,
+          `${name} の今後の同期を停止しますか？ その端末に保存済みのピンは残り、発行中のコードは無効になります。`))) {
+          void run("remove", peer.id);
+        }
+      });
+      item.append(button);
+      list.append(item);
+    }
+  }
+
   function paint() {
-    try { linked = state() !== null; } catch { reason = "local"; }
+    let session;
+    try {
+      const raw = state();
+      linked = raw !== null;
+      session = readSession(raw);
+    } catch (error) { reason = error.message; }
+    const match = pending?.match || offer?.waiting?.match;
     el("state").textContent = reason ? t("Needs attention", "要確認") :
-      invite ? t("Waiting for code", "入力待ち") :
+      match ? t("Check numbers", "番号を確認") : offer ? t("Waiting for code", "入力待ち") :
       linked ? t("Auto-sync on", "自動同期オン") : t("This browser only");
-    el("how").hidden = linked;
-    el("create").hidden = Boolean(invite);
-    el("enter").hidden = linked;
-    if (linked) el("form").hidden = true;
+    el("how").hidden = el("private").hidden = linked || !!pending;
+    el("legacy").hidden = !session?.key;
+    el("id").hidden = session?.version !== 2;
+    el("id").textContent = session?.version === 2 ?
+      (owner(session) ? t("Main device ", "メイン端末 ") : t("This device ", "この端末 ")) + shortId(session.device) : "";
+    el("create").hidden = !!offer || !!pending || (linked && !owner(session));
+    el("enter").hidden = linked || !!pending;
+    if (linked || pending) el("form").hidden = true;
     el("enter").setAttribute("aria-expanded", String(!el("form").hidden));
-    el("retry").hidden = !linked;
-    el("leave").hidden = !linked;
-    el("invite").hidden = !invite;
-    el("code").textContent = invite;
-    for (const button of root.querySelectorAll("button")) button.disabled = busy && button !== el("leave");
+    el("retry").hidden = el("leave").hidden = !linked;
+    el("invite").hidden = !offer && !pending;
+    el("guide").hidden = el("code").hidden = el("copy").hidden = !offer || !!match;
+    el("code").textContent = match ? "" : offer?.code ?? "";
+    el("cancel").hidden = !offer;
+    el("stop").hidden = !pending;
+    el("confirm").hidden = !match;
+    el("check").textContent = match || "";
+    el("compare").textContent = pending ?
+      t("Keep this tab open. Approve on your main device only if both numbers match.",
+        "この画面を開いたまま、番号が一致した場合だけメイン端末で承認してください。") :
+      t("Approve only if your other device shows this number. Otherwise cancel the code.",
+        "もう一方の端末に同じ番号が出ている場合だけ承認してください。違う場合はコードを無効にしてください。");
+    el("approve").hidden = !offer?.waiting?.applicant;
+    paintDevices(session);
+    for (const button of root.querySelectorAll("button")) {
+      button.disabled = busy && button !== el("leave") && button !== el("stop");
+    }
     el("message").textContent = reason ? problem(reason) :
-      message === "copied" ? t("Code copied.", "コードをコピーしました。") :
-      message === "copy" ? t("Select and copy the code above.", "上のコードを選択してコピーしてください。") :
-      message === "used" ? t("Code used. Checking for changes.", "コードが使用されました。ピンを確認しています。") :
-      message === "timeout" ? t("Code expired. Create a new one.", "期限切れです。コードを再発行してください。") :
+      message === "copied" && !match ? t("Code copied.", "コードをコピーしました。") :
+      message === "copy" && !match ? t("Select and copy the code above.", "上のコードを選択してコピーしてください。") :
+      message === "approved" ? t("Device approved.", "端末を承認しました。") :
+      message === "removed" ? t("Device removed. The encryption key changed.", "端末を削除し、暗号鍵を更新しました。") :
+      message === "closed" ? t("Pairing closed. Create a new code to try again.", "ペアリングを終了しました。再度行うにはコードを発行してください。") :
       message === "left" ? t("Disconnected. Pins are still saved here.", "同期を解除しました。ピンはこの端末に残っています。") :
-      message === "left-code" ? t("Disconnected locally. The code may still work for up to 10 minutes after issue.",
-        "この端末の同期を解除しました。発行したコードは発行後10分まで有効な場合があります。") :
       linked && lastSuccess ? t("Last sync ", "最終同期 ") + new Date(lastSuccess).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   }
 
-  function clearInvite() {
-    invite = "";
+  function clearPairing() {
     clearTimeout(timer);
+    offer = pending = undefined;
+    el("input").value = "";
   }
 
-  async function watch(code) {
-    if (!invite || invite !== code || checking === code) return;
+  function schedule() {
     clearTimeout(timer);
-    let result;
-    if (Date.now() >= expires) result = "timeout";
-    else if (!document.hidden && navigator.onLine) {
-      checking = code;
-      try { if (!await offerPending(code)) result = "used"; } catch { /* recheck within the lifetime */ }
-      finally { if (checking === code) checking = ""; }
-    }
-    if (invite !== code) return;
-    if (!result) {
-      timer = setTimeout(() => watch(code), 5_000);
-      return;
-    }
-    clearInvite();
-    message = result;
-    paint();
-    if (result === "used") changed();
-  }
-
-  // Local opt-out never depends on a lock or a reply from the relay.
-  function disconnect() {
-    try { localStorage.removeItem(SESSION); }
-    catch { reason = "local"; paint(); return; }
-    stopped();
+    if (!offer && !pending) return;
+    timer = setTimeout(() => {
+      if (Date.now() >= (offer ?? pending).expires) {
+        clearPairing();
+        message = "closed";
+        paint();
+      } else if (!busy && !document.hidden && navigator.onLine) void run("poll");
+      else schedule();
+    }, 5_000);
   }
 
   function stopped() {
-    const oldCode = invite;
     generation++;
-    clearInvite();
+    const old = offer, request = pending;
+    clearPairing();
     clearTimeout(debounce);
+    roster = [];
     queued = false;
     lastSuccess = 0;
     reason = "";
-    message = oldCode ? "left-code" : "left";
+    message = "left";
     paint();
-    if (oldCode) void cancelOffer(oldCode).then(() => {
-      if (!linked && message === "left-code") { message = "left"; paint(); }
-    }).catch(() => { /* the code will expire independently */ });
+    // Local opt-out never waits for the network. Unapproved requests expire.
+    if (old) void cancelOffer(old.device, old).catch(() => {});
+    if (request) void withdrawRequest(request.device, request.group).catch(() => {});
   }
 
-  async function sync(mode, intent, intendedKey) {
+  function paused() {
+    return reason === "revoked" || reason === "expired";
+  }
+
+  function disconnect() {
+    let device;
+    try {
+      const raw = state();
+      try { device = readSession(raw)?.device; } catch { /* permit removal of a damaged session */ }
+      localStorage.removeItem(SESSION);
+    } catch { reason = "local"; paint(); return; }
+    stopped();
+    if (device) void forgetDevice(device).catch(() => { reason = "local"; paint(); });
+  }
+
+  async function sync(mode, intent, intended, target) {
     let original = state();
-    // A different tab can advance the revision while we wait for its lock.
-    // A disconnect or a different group must invalidate the queued action.
+    // A different tab may advance the revision while this tab waits for
+    // its lock. A disconnect or a different identity cancels queued work.
     const session = readSession(original);
-    if (intent !== generation || session?.key !== intendedKey) return;
+    if (intent !== generation || identity(session) !== intended) return;
     const current = () => intent === generation && state() === original;
     function fetcher(url, options) {
       if (!current()) throw new SyncError("local");
       return fetch(url, options);
     }
-    if (mode === "cancel") {
-      try { await cancelOffer(invite); }
-      catch (error) { if (error.message !== "code") throw error; }
-      clearInvite();
-      return;
-    }
-    if (!session && mode === "refresh") return;
-    if (session && mode === "join") throw new SyncError("local");
     function read() {
       if (!current()) throw new SyncError("local");
       const file = readPins(Boolean(session));
       if (!file) throw new SyncError("local");
       return file;
     }
-    read();
-    const joinKey = mode === "join" ? await claim(el("input").value, fetcher) : undefined;
-    const next = await exchange({ session, joinKey, read, fetcher,
-      checkpoint(value) {
-        if (!current()) throw new SyncError("local");
-        const saved = JSON.stringify(value);
-        try { localStorage.setItem(SESSION, saved); } catch { throw new SyncError("local"); }
-        original = saved;
-      },
-      commit(next, file) {
-        const data = JSON.stringify(next);
-        if (!current() || !savePins(file, SESSION, data)) throw new SyncError("local");
-        original = data;
-      } });
-    if (!current()) return;
-    lastSuccess = Date.now();
-    if (mode === "join") el("input").value = "";
-    if (mode === "create") {
-      const code = await offer(next.key, fetcher);
+    if (mode === "join") {
+      if (session || pending) return;
+      read();
+      await checkDeviceStorage();
+      const seed = await generateSeed();
+      const device = await deviceFromSeed(seed);
+      const result = await requestPair(device, el("input").value, fetcher);
       if (!current()) {
-        void cancelOffer(code).catch(() => {});
+        void withdrawRequest(device, result.group).catch(() => {});
         return;
       }
-      invite = code;
-      expires = Date.now() + 600_000;
-      timer = setTimeout(() => watch(code), 5_000);
+      pending = { ...result, seed, device, expires: Date.now() + result.remaining };
+      el("input").value = "";
+      return;
+    }
+    if (mode === "cancel" && offer) {
+      try { await cancelOffer(offer.device, offer, fetcher); }
+      catch (error) { if (error.message !== "code") throw error; }
+      if (current()) clearPairing();
+      return;
+    }
+    if (mode === "poll" && offer) {
+      const result = await devices(offer.device, offer, fetcher);
+      if (!current()) return;
+      roster = result.list;
+      if (!result.waiting) { clearPairing(); message = "closed"; }
+      else offer.waiting = result.waiting;
+      return;
+    }
+    if (mode === "poll" && !pending) return;
+    if (!session && !pending && mode !== "create") return;
+    if (pending && (session || mode !== "poll")) return;
+    if (["approve", "remove", "create"].includes(mode) && session && !owner(session)) return;
+
+    let device, channel, provisional, onVerified;
+    try {
+      if (session?.version === 2) {
+        device = await loadDevice(session.device);
+        channel = deviceChannel(device, session.group, fetcher);
+      } else if (pending) {
+        device = pending.device;
+        channel = deviceChannel(device, pending.group, fetcher);
+        // An unapproved browser holds its seed only in this tab. Persist it
+        // after a successful read, before any local pins can be uploaded.
+        onVerified = async () => {
+          if (!current()) throw new SyncError("local");
+          await saveDevice(pending.seed);
+          provisional = device.id;
+        };
+      } else if (!session) {
+        read();
+        device = await saveDevice(await generateSeed());
+        provisional = device.id;
+        channel = deviceChannel(device, device.id, fetcher, true);
+      }
+
+      if (mode === "approve" || mode === "remove") {
+        if (mode === "approve") {
+          if (!offer || target !== offer.waiting?.applicant || Date.now() >= offer.expires) throw new SyncError("code");
+          await approve(device, offer, target, fetcher);
+        } else await revoke(device, target, fetcher);
+        if (!current()) return;
+        clearPairing();
+        roster = [];
+        message = mode === "approve" ? "approved" : "removed";
+      }
+
+      const next = await exchange({ session, channel, read, fetcher, onVerified,
+        checkpoint(value) {
+          if (!current()) throw new SyncError("local");
+          const saved = JSON.stringify(value);
+          try { localStorage.setItem(SESSION, saved); } catch { throw new SyncError("local"); }
+          original = saved;
+        },
+        commit(next, file) {
+          const data = JSON.stringify(next);
+          if (!current() || !savePins(file, SESSION, data)) throw new SyncError("local");
+          original = data;
+          provisional = undefined;
+        } });
+      if (!current()) return;
+      lastSuccess = Date.now();
+      if (pending) {
+        clearPairing();
+        root.querySelector("summary").focus({ preventScroll: true });
+        root.scrollIntoView({ block: "center" });
+      }
+      if (mode === "create") {
+        const created = await makeOffer(device, fetcher);
+        if (!current()) {
+          void cancelOffer(device, created).catch(() => {});
+          return;
+        }
+        offer = { ...created, device, expires: Date.now() + 600_000 };
+      }
+      if (owner(next) && root.open && !offer) {
+        const result = await devices(device, null, fetcher);
+        if (current()) roster = result.list;
+      }
+    } finally {
+      if (provisional) await forgetDevice(provisional);
     }
   }
 
-  async function run(mode = "refresh") {
+  async function run(mode = "refresh", target) {
     if (busy) { queued = true; return; }
     const intent = generation;
+    clearTimeout(timer);
     busy = true;
-    message = "";
+    if (mode !== "poll") message = "";
     paint();
     try {
-      const intendedKey = readSession(state())?.key;
-      const work = () => sync(mode, intent, intendedKey);
+      const intended = identity(readSession(state()));
+      const work = () => sync(mode, intent, intended, target);
       if (navigator.locks) await navigator.locks.request(SESSION, work);
       else await work();
       if (intent === generation) reason = "";
     } catch (error) {
       if (intent === generation) {
         reason = error instanceof SyncError ? error.message : "network";
+        if (mode === "poll" && pending && reason === "waiting") reason = "";
+        if (pending && ["revoked", "expired"].includes(reason)) {
+          clearPairing();
+          reason = "";
+          message = "closed";
+        }
       }
     } finally {
       busy = false;
       paint();
-      if (intent === generation && mode === "join" && linked && !reason) {
-        root.querySelector("summary").focus({ preventScroll: true });
-        root.scrollIntoView({ block: "center" });
-      }
-      if (queued) {
-        queued = false;
-        changed();
-      }
+      schedule();
+      if (queued) { queued = false; changed(); }
     }
   }
 
-  let debounce;
   function changed() {
-    if (!linked && !busy) return;
+    if (paused() || (!linked && !busy)) return;
     clearTimeout(debounce);
     debounce = setTimeout(() => run(), 250);
   }
 
   el("create").addEventListener("click", () => run("create"));
   el("cancel").addEventListener("click", () => run("cancel"));
+  el("approve").addEventListener("click", () => run("approve", offer?.waiting?.applicant));
+  el("stop").addEventListener("click", () => {
+    if (!pending) return;
+    stopped();
+    message = "closed";
+    paint();
+  });
   el("copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(invite); message = "copied"; }
+    try { await navigator.clipboard.writeText(offer.code); message = "copied"; }
     catch { message = "copy"; }
     paint();
   });
@@ -213,32 +354,39 @@ export function installPairing({ readPins, savePins }) {
   });
   el("form").addEventListener("submit", event => {
     event.preventDefault();
-    if (el("input").value.trim()) run("join");
+    if (el("input").value.trim()) void run("join");
   });
   el("retry").addEventListener("click", () => run());
   el("leave").addEventListener("click", () => {
-    if (confirm(t("Stop syncing in this browser? Its pins will stay here. Other devices will keep syncing.",
-      "このブラウザの同期を解除しますか？ ピンは手元に残り、ほかの端末の同期は続きます。"))) disconnect();
+    let main;
+    try { main = owner(readSession(state())); } catch { /* allow local disconnect */ }
+    const question = main ?
+      t("Disconnect the main device? You will lose device management. Your pins stay here. Other devices keep syncing until disconnected.",
+        "メイン端末の同期を解除すると、端末の管理ができなくなります。ピンは手元に残り、ほかの端末の同期は続きます。解除しますか？") :
+      t("Stop syncing in this browser? Its pins will stay here. Other devices will keep syncing.",
+        "このブラウザの同期を解除しますか？ ピンは手元に残り、ほかの端末の同期は続きます。");
+    if (confirm(question)) disconnect();
   });
 
   window.addEventListener("storage", event => {
     if (event.key !== SESSION && event.key !== null) return;
     if (event.newValue == null) { stopped(); return; }
-    reason = "";
-    message = "";
+    if (pending) stopped();
+    reason = message = "";
     paint();
   });
   function resume() {
     if (document.hidden || !navigator.onLine) return;
-    if (invite) void watch(invite);
-    changed();
+    if (offer || pending) void run("poll");
+    else changed();
   }
+  root.addEventListener("toggle", () => { if (root.open) resume(); });
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("online", resume);
   window.addEventListener("pageshow", resume);
   window.addEventListener("focus", resume);
   setInterval(() => {
-    if (linked && !busy && !document.hidden && navigator.onLine) void run();
+    if (linked && !busy && !paused() && !document.hidden && navigator.onLine) void run();
   }, 60_000);
   root.hidden = false;
   paint();
