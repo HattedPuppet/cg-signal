@@ -136,6 +136,18 @@ class ReadingTipsTests(unittest.TestCase):
         self.assertTrue(brief.validated_lead(lead, items))
         self.assertFalse(brief.validated_lead({**lead, "ja": "どちらも制作に便利な新しいツールです。"}, items))
 
+    def test_lighting_must_be_a_whole_production_term_in_each_story(self):
+        lead = {"sources": [{"id": "a", "quote": "soft studio lighting"},
+                            {"id": "b", "quote": "the animation studio"}],
+                "ja": "制作スタジオの照明について異なる手法を紹介します。",
+                "en": "Two approaches to studio lighting."}
+        items = {"a": {"title": "A label", "excerpt": "Set up soft studio lighting."},
+                 "b": {"title": "新しいLightingの設定", "excerpt": "A report from the animation studio."}}
+        self.assertTrue(brief.validated_lead(lead, items))
+        for title in ("Highlighting layoffs", "コピーライティングの講座", "シナリオライティング"):
+            items["b"]["title"] = title
+            self.assertFalse(brief.validated_lead(lead, items), title)
+
     def test_independent_bullets_are_not_one_quote_or_a_single_topic(self):
         first = "砂粒の衝突を1粒ごとに計算する"
         second = "紹介映像はカメラで撮影したもの"

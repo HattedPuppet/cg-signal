@@ -26,13 +26,14 @@ const uncertain = /見送|撤回|誤報|デマ|噂|禁止|不可|ない|ませ�
 // can be missing even if the tail looks like a complete RSS description.
 function summaryOf(article, keepItems = false) {
   const raw = String(article.summary || "");
-  // The collector preserves newlines only between complete HTML list
-  // items. Never infer those boundaries from spaces or a clipped tail.
-  if (keepItems && raw.includes("\n") && [...raw].length < 900) return raw.split("\n").map(clean).join("\n");
-  const text = clean(raw);
-  if ([...raw].length < 900 || /[。！？!?]$|(?<!\.)\.$/u.test(text)) return text;
-  const parts = text.split(/(?<=[。！？])(?![』」])|(?<=[.!?])(?=\s)/u);
-  return parts.slice(0, -1).join("").trim();
+  // Only the collector's list boundaries and sentence endings can
+  // establish a complete point before a clipped final item.
+  let text = raw.split("\n").map(clean).join("\n");
+  if ([...raw].length >= 900 && !/[。！？!?]$|(?<!\.)\.$/u.test(text)) {
+    const last = [...text.matchAll(/\n+|(?<=[。！？])(?![』」])|(?<=[.!?])(?=\s)/gu)].at(-1);
+    text = last ? text.slice(0, last.index).trim() : "";
+  }
+  return keepItems ? text : clean(text);
 }
 
 // A concrete constraint, measured result or production change is valuable
@@ -48,6 +49,10 @@ export function briefExcerpt(article) {
   if (article.cluster_size > 1 || article.related?.length) return "";
   const headline = clean(article.title);
   const summary = summaryOf(article, true);
+  // Do not isolate a permissions claim from other points in a list, or
+  // from an exception in a subsequent sentence of a flattened summary.
+  if (/商用|利用許諾|ライセンス|commercial|licen[cs]e/iu.test(summary) &&
+      /\n|[。.!?]\s*[(（※]?(?:ただし|但し|[^。！？\n]{0,24}(?:に限る|のみ)|(?:if|when|unless|only|except)\b|[^.!\n]{0,40}\bonly\b)/iu.test(summary)) return "";
   if (!summary || headline.includes(clean(summary)) || summary === article.source ||
       (summary.length < 30 && summary.startsWith(article.source + "-"))) return "";
   const rest = (summary.startsWith(headline) ? summary.slice(headline.length) : summary)

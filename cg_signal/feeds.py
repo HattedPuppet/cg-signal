@@ -151,6 +151,13 @@ def strip_markup(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+LIST_CONTINUATION = re.compile(
+    r"^(?:※|ただし|但し|例外|条件[:：]|(?:if|when|unless|except|provided that|but|subject to)\b)"
+    r"|に限(?:る|り|られ|定)|のみ|限定(?:です|とな|[。）」]|$)|\b(?:only|limited to|conditional on)\b",
+    re.I,
+)
+
+
 def summary_text(value: str) -> str:
     """Preserve item boundaries only when the whole description is a flat HTML list."""
     block = re.fullmatch(r"\s*<(ul|ol)\b[^>]*>\s*<li\b[^>]*>(.*?)</li>\s*</\1>\s*", value, re.I | re.S)
@@ -160,8 +167,7 @@ def summary_text(value: str) -> str:
             points = list(filter(None, map(strip_markup, items)))
             # A list can also continue the preceding clause. Do not give
             # a condition or exception its own extraction boundary.
-            if not any(re.match(r"(?:※|ただし|但し|例外|条件[:：]|(?:only|except|unless|provided that|but)\b)",
-                                point, re.I) for point in points[1:]):
+            if not any(LIST_CONTINUATION.search(point.lstrip("（([【「『 *・")) for point in points[1:]):
                 return "\n".join(points)
     return strip_markup(value)
 

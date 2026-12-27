@@ -13,6 +13,11 @@ class FeedParsingTests(unittest.TestCase):
         self.assertEqual(summary_text("Commercial use is allowed\nonly with a license."),
                          "Commercial use is allowed only with a license.")
         for claim, limit in (("Assets can be used commercially", "only with a paid subscription."),
+                             ("The plug-in supports commercial use", "if you buy a Pro license."),
+                             ("The plug-in supports commercial use", "for paid subscribers only."),
+                             ("Commercial use is allowed", "(when a paid plan is active)."),
+                             ("生成した素材は商用利用が可能", "有料版に限る"),
+                             ("素材は自由に配布できる", "（有料会員のみ）"),
                              ("商用利用が可能", "ただし有料版に限る")):
             self.assertEqual(summary_text(f"<ul><li>{claim}</li><li>{limit}</li></ul>"), claim + " " + limit)
         for raw in ("Intro <ul><li>first</li><li>second</li></ul> end",

@@ -38,20 +38,22 @@ SENTENCE_BREAK = re.compile(r"\n+|(?<=[。！？])(?![」』])\s*|(?<=[.!?])\s+(
 
 # Require a concrete common use for a comparison. A platform, vendor, or
 # generic term such as "3D" could otherwise connect almost any two stories.
-SHARED_TOPICS = tuple(re.compile(pattern, re.I) for pattern in (
-    r"カメラ|動画から|映像から|撮影|camera|footage|from (?:a |single )?video|video[- ]based",
-    r"モーション(?:収録|キャプチャ|を復元)|動作推定|motion (?:capture|recovery|tracking)|mocap",
-    r"リギング|リグ構築|骨格|rigging|skeleton|skeletal",
-    r"レンダリング|光線追跡|パストレーシング|レイトレ|rendering|(?:path|ray)[ -]?tracing",
-    r"照明|ライティング|間接光|lighting|illumination",
-    r"テクスチャ|マテリアル|シェーダー|質感|textur(?:e|ing)|materials?|shading|shaders?",
-    r"メッシュ|モデリング|曲面|mesh(?:es)?\b|model(?:l)?ing|NURBS",
-    r"流体|粒子|シミュレーション|fluid|particle|simulation",
-    r"合成|コンポジット|コンポジター|compositing|compositor",
-    r"商用利用|ライセンス|利用許諾|commercial use|licen[cs](?:e|ing)",
-    r"買収|事業譲渡|子会社化|acqui(?:re|sition)|takeover",
-    r"人員削減|レイオフ|解雇|layoffs?|staff cuts|job cuts",
-    r"資金調達|出資|funding|investment|financing",
+# English terms may touch Japanese characters, but not be part of
+# another English word such as "highlighting".
+SHARED_TOPICS = tuple(re.compile(rf"{ja}|(?<![a-z])(?:{en})(?![a-z])", re.I) for ja, en in (
+    (r"カメラ|動画から|映像から|撮影", r"cameras?|footage|from (?:a |single )?video|video[- ]based"),
+    (r"モーション(?:収録|キャプチャ|を復元)|動作推定", r"motion (?:capture|recovery|tracking)|mocap"),
+    (r"リギング|リグ構築|骨格", r"rigging|skeletons?|skeletal"),
+    (r"レンダリング|光線追跡|パストレーシング|レイトレ", r"rendering|(?:path|ray)[ -]?tracing"),
+    (r"照明|(?<!コピー)(?<!シナリオ)(?<!ストーリー)ライティング|間接光", r"lighting|illumination"),
+    (r"テクスチャ|マテリアル|シェーダー|質感", r"textures?|texturing|materials?|shading|shaders?"),
+    (r"メッシュ|モデリング|曲面", r"mesh(?:es)?|modelling|modeling|NURBS"),
+    (r"流体|粒子|シミュレーション", r"fluids?|particles?|simulations?"),
+    (r"合成|コンポジット|コンポジター", r"compositing|compositor"),
+    (r"商用利用|ライセンス|利用許諾", r"commercial use|licen[cs](?:es?|ing)"),
+    (r"買収|事業譲渡|子会社化", r"acquir(?:e[ds]?|ing)|acquisitions?|takeovers?"),
+    (r"人員削減|レイオフ|解雇", r"layoffs?|staff cuts|job cuts"),
+    (r"資金調達|出資", r"funding|investments?|financing"),
 ))
 
 

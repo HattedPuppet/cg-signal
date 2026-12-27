@@ -94,6 +94,29 @@ test("an intact technical bullet can explain what a reader will learn, without s
   assert.equal(briefExcerpt({ ...book, related: [{ source_id: "publisher" }] }), "");
 });
 
+test("a commercial permission is never quoted without the following condition", () => {
+  for (const [claim, condition] of [
+    ["生成した素材は商用利用が可能", "有料版に限る"], ["自由に商用利用が可能", "（契約者のみ）"],
+    ["The plug-in supports commercial use", "if you buy a Pro license."],
+    ["The plug-in supports commercial use", "for paid subscribers only."],
+  ]) {
+    for (const join of [" ", "\n", claim.startsWith("The") ? ". " : "。"]) {
+      const row = story("terms", { title: "New tool", summary: claim + join + condition });
+      const result = briefExcerpt(row);
+      assert.ok(!result || (result.includes(claim) && result.includes(condition)), result);
+    }
+  }
+});
+
+test("a complete first point and its tip survive when only the next list item was clipped", () => {
+  const first = "水面のレンダリングには単体のGPUだけで対応可能";
+  const row = story("water", { summary: first + "\n" + "🎬".repeat(899 - first.length) });
+  assert.equal([...row.summary].length, 900);
+  assert.equal(briefExcerpt(row), first);
+  const tip = { id: row.id, quote: "単体のGPUだけで対応可能", en: "The water can be rendered on a single GPU." };
+  assert.equal(dailyBrief([row], { now, tips: [tip] }).picks[0].text, tip.en);
+});
+
 test("two different production angles can surface a reading path without AI or usable excerpts", () => {
   const cloud = story("cloud", { title: "Cloud Box | ボリューム雲を作る", summary: "" });
   const trees = story("trees", { title: "樹木生成ツール「Grove」公開", source_id: "extra", summary: "" });
