@@ -112,6 +112,42 @@ class ReadingTipsTests(unittest.TestCase):
                 checked = brief.build_brief(release(first, {**other, **change}), path, None)
                 self.assertEqual(checked, {"reading_tips": current["reading_tips"]})
 
+    def test_two_valid_quotes_are_not_enough_for_an_unrelated_comparison(self):
+        first = story(title="動物の動画から3Dモーションを復元する手法",
+                      summary="背景の動きからカメラの回転を推定し、動物の動きを復元する。")
+        other = story(id="particles", title="砂の粒子シミュレーター",
+                      summary="紹介動画では、1粒ずつを球として扱い、粒子の衝突を計算する。別の作例はカメラで撮影した。")
+        items = {row["id"]: brief.full_evidence(row) for row in [first, other]}
+        lead = {"sources": [{"id": "animation", "quote": "背景の動きからカメラの回転を推定し"},
+                            {"id": "particles", "quote": "1粒ずつを球として扱い"}],
+                "ja": "片方はカメラの回転を推定し、もう一方は粒子を球として計算する。",
+                "en": "One estimates camera rotation and the other treats each grain as a sphere."}
+        self.assertFalse(brief.validated_lead(lead, items))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "brief.json"
+            brief.write_cache(path, {"leads": [lead], "attempt": NOW.isoformat()})
+            self.assertEqual(brief.build_brief(release(first, other), path, self.fail), {})
+
+        items["particles"] = {"title": "動画からシーンを復元",
+                              "excerpt": "複数のカメラ映像から背景の形を復元できる。"}
+        lead["sources"][1]["quote"] = "複数のカメラ映像から"
+        lead.update(ja="同じカメラ映像でも、動物の動きと背景の形では復元するものが異なる。",
+                    en="Camera footage can recover either an animal's movement or a scene's shape.")
+        self.assertTrue(brief.validated_lead(lead, items))
+        self.assertFalse(brief.validated_lead({**lead, "ja": "どちらも制作に便利な新しいツールです。"}, items))
+
+    def test_independent_bullets_are_not_one_quote_or_a_single_topic(self):
+        first = "砂粒の衝突を1粒ごとに計算する"
+        second = "紹介映像はカメラで撮影したもの"
+        info = brief.full_evidence(story(summary=first + "\n" + second))
+        self.assertEqual(info["excerpt"], first + "\n" + second)
+        self.assertTrue(brief.quoted({"id": "b", "quote": first}, info))
+        self.assertFalse(brief.quoted({"id": "b", "quote": info["excerpt"]}, info))
+        lead = {"sources": [{"id": "a", "quote": TIP["quote"]}, {"id": "b", "quote": first}],
+                "en": "Both techniques use a camera to capture the action.",
+                "ja": "どちらの手法もカメラで動きを捉えます。"}
+        self.assertFalse(brief.validated_lead(lead, {"a": INFO, "b": info}))
+
     def test_one_shared_request_then_cached_until_evidence_expires_or_changes(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "tips.json"

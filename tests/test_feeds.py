@@ -1,10 +1,25 @@
 import unittest
 import xml.etree.ElementTree as ET
 
-from cg_signal.feeds import parse_date, parse_feed_document
+from cg_signal.feeds import parse_date, parse_feed_document, summary_text
 
 
 class FeedParsingTests(unittest.TestCase):
+    def test_preserve_complete_rss_list_items_but_not_incidental_line_breaks(self):
+        html = ('<ul class="news">\n<li>新刊の発売</li>\n<li>光の減衰や影を\n数式に頼らず解説</li>'
+                '<li class="last">A &amp; B</li>\n</ul>')
+        self.assertEqual(summary_text(html), "新刊の発売\n光の減衰や影を 数式に頼らず解説\nA & B")
+        self.assertEqual(summary_text("<OL><LI>one</LI><LI>two</LI></OL>"), "one\ntwo")
+        self.assertEqual(summary_text("Commercial use is allowed\nonly with a license."),
+                         "Commercial use is allowed only with a license.")
+        for claim, limit in (("Assets can be used commercially", "only with a paid subscription."),
+                             ("商用利用が可能", "ただし有料版に限る")):
+            self.assertEqual(summary_text(f"<ul><li>{claim}</li><li>{limit}</li></ul>"), claim + " " + limit)
+        for raw in ("Intro <ul><li>first</li><li>second</li></ul> end",
+                    "<ul><li>first<ul><li>inner</li></ul></li><li>second</li></ul>",
+                    "<ul><li>first</li><li>second</li></ul><p>Restrictions apply.</p>"):
+            self.assertNotIn("\n", summary_text(raw))
+
     def test_ascii_whitespace_before_xml_declaration_is_ignored(self):
         root = parse_feed_document(b" \t\r\n<?xml version='1.0'?><rss><channel /></rss>")
         self.assertEqual(root.tag, "rss")

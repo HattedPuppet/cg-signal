@@ -1,5 +1,5 @@
-import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v39";
-import { language, t, storyCount } from "./language.mjs?v=20261227-v39";
+import { articleIsPublishable, displayedCoverage } from "./domain.mjs?v=20261227-v40";
+import { language, t, storyCount } from "./language.mjs?v=20261227-v40";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -12,8 +12,8 @@ const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2
 const stamp = ms => `${dates[language].format(ms)} ${time.format(ms)}`;
 const clean = value => String(value || "").trim().replace(/\s+/gu, " ");
 const japanese = /[ぁ-んァ-ヶ一-龯]/u;
-const detail = /GPU|CPU|Windows|Linux|macOS|必須|に対応|ライティング|復元|カメラ|(?:requires?|supports?|rendering|camera)\b/iu;
-const workflow = /書き出[しせす]|別々に|組み込|ベイク|するだけで|を変えず|変更されません|を置いたまま|不要|なしで|に限られ|のみ対応|商用利用|ライセンス|export|without|instead of|no longer|bake[ds]?\b|compatible with/iu;
+const detail = /GPU|CPU|Windows|Linux|macOS|必須|に対応|ライティング|光の減衰|大気散乱|復元|カメラ|(?:requires?|supports?|rendering|camera)\b/iu;
+const workflow = /書き出[しせす]|別々に|組み込|ベイク|するだけで|を変えず|変更されません|を置いたまま|不要|なしで|に限られ|のみ対応|商用利用|ライセンス|使い分け|メモリの削減|コンパイル可能|export|without|instead of|no longer|bake[ds]?\b|compatible with/iu;
 const measurement = /\d[\d.,]*\s*(?:GB|fps|万粒|台|倍|%|％|秒|万[人本]|話|億|million|hours?|frames?)|(?:RTX|RX)\s*\d{4}/iu;
 const impact = /収益|売上|資金|出資|デジタル化|事業譲渡|買収|解雇|人員削減|閉鎖|開発中止|開発終了|採用|制作工程|制作体制|制作現場|体制を|配分|再編|acqui(?:re|sition)|funding|layoffs?|shut(?:ting)? down|revenue|pipeline/iu;
 const promotion = /(?:%|％)\s*(?:オフ|OFF)|セール(?:中|開催|情報|対象)|福袋|初売り|無料配布|キャンペーン|特典付き|black friday|\bon sale\b/iu;
@@ -24,8 +24,11 @@ const uncertain = /見送|撤回|誤報|デマ|噂|禁止|不可|ない|ませ�
 
 // feeds.py stores 900 Unicode code points. At that boundary a condition
 // can be missing even if the tail looks like a complete RSS description.
-function summaryOf(article) {
+function summaryOf(article, keepItems = false) {
   const raw = String(article.summary || "");
+  // The collector preserves newlines only between complete HTML list
+  // items. Never infer those boundaries from spaces or a clipped tail.
+  if (keepItems && raw.includes("\n") && [...raw].length < 900) return raw.split("\n").map(clean).join("\n");
   const text = clean(raw);
   if ([...raw].length < 900 || /[。！？!?]$|(?<!\.)\.$/u.test(text)) return text;
   const parts = text.split(/(?<=[。！？])(?![』」])|(?<=[.!?])(?=\s)/u);
@@ -44,14 +47,14 @@ function detailScore(text) {
 export function briefExcerpt(article) {
   if (article.cluster_size > 1 || article.related?.length) return "";
   const headline = clean(article.title);
-  const summary = summaryOf(article);
-  if (!summary || headline.includes(summary) || summary === article.source ||
+  const summary = summaryOf(article, true);
+  if (!summary || headline.includes(clean(summary)) || summary === article.source ||
       (summary.length < 30 && summary.startsWith(article.source + "-"))) return "";
   const rest = (summary.startsWith(headline) ? summary.slice(headline.length) : summary)
     .replace(/^[\s—–:。-]+/u, "").replace(/^\d{4}年\d{1,2}月\d{1,2}日(?:（[^）]+）)?\s*[-–—]\s*/u, "");
   const title = comparable(headline);
   let best = "", high = -1;
-  for (const part of rest.split(/(?<=[。！？])(?![』」])\s*|(?<=[.!?])\s+/u)) {
+  for (const part of rest.split(/\n+|(?<=[。！？])(?![』」])\s*|(?<=[.!?])\s+/u)) {
     const s = clean(part).replace(/^(?:公式)?(?:の)?紹介動画\s+/u, "");
     const ja = japanese.test(s);
     if (!s || s.length > (ja ? 84 : 139) || s.length < (ja ? 6 : 12) || title.includes(comparable(s)) ||
@@ -60,7 +63,7 @@ export function briefExcerpt(article) {
     if (ja && /【全|(?:のか|ため|まで|など)[。？]$|^[^。、]{1,12}[:：]\s|[ぁ-ん一-龯）] [ぁ-ん一-龯]{2,} [ぁ-ん一-龯]|^(?:主な機能|公式の紹介動画|なお|また、|さらに、|こうした|これにより|それは|その|同社|本作は|本作で)/u.test(s)) continue;
     const points = detailScore(s);
     const ends = /[。！？.!?]$/u.test(s);
-    if (!ends && (!points || (ja && !/(?:予定|発表|提供|公開|追加|実施|可能|対象|見込み|詳細|紹介|[るたすいうん])$/u.test(s)))) continue;
+    if (!ends && (!points || (ja && !/(?:予定|発表|提供|公開|追加|実施|可能|対象|見込み|詳細|紹介|解説|体系化|[るたすいうん])$/u.test(s)))) continue;
     const score = points + (ends ? 1 : 0) + (ja && s.length >= 16 ? 1 : 0)
       - (/ほぼ毎日|アップデートが続|更新が続|バージョン.*公開され/u.test(s) ? 3 : 0);
     if (score > high) {
@@ -91,7 +94,7 @@ function nameOf(article) {
   const title = clean(article.title);
   const names = [...title.matchAll(/[「『]([^「『」』]{2,32})[」』]/gu)];
   const works = names.filter(match => match[0].startsWith("『"));
-  const tool = title.match(/^([a-zA-Z][a-zA-Z0-9.+_!-]*(?: [a-zA-Z0-9.+_!-]+){0,4})\s*(?=[|｜]|公開|リリース|がリリース)/u);
+  const tool = title.match(/^([a-zA-Z][a-zA-Z0-9.+_!-]*(?: [a-zA-Z0-9.+_!-]+){0,4})\s*(?=[|｜]|が?(?:公開|リリース))/u);
   if (tool) return tool[1].replace(/\s+v?\d+(?:\.\d+)+$/iu, "");
   return works.length === 1 ? works[0][1] : names.length === 1 ? names[0][1] : "";
 }
@@ -106,7 +109,8 @@ function subjectOf(article, excerpt) {
     if (decision.length <= 34 && decision.length + excerpt.length <= 88 &&
         action.test(decision) && !action.test(excerpt) && !/[？?…]|\.\.\./u.test(decision)) return decision;
   }
-  const name = nameOf(article) || (title.length <= (japanese.test(title) ? 26 : 42) ? title : "");
+  const program = title.match(/(?:特番|番組)[「『]([^「『」』]{2,30})[」』]/u);
+  const name = program?.[1] || nameOf(article) || (title.length <= (japanese.test(title) ? 26 : 42) ? title : "");
   if (!name || comparable(excerpt).includes(comparable(name))) return "";
   if (/配信サービス/u.test(title)) return t(`${name} streaming`, `『${name}』の配信`);
   return name;
@@ -128,13 +132,19 @@ function highlights(stories, tips) {
     const text = ai ? generated : excerpt;
     if (!text || text.length < 12) continue;
     const subject = ai ? "" : subjectOf(article, text);
-    if (!ai && /^(?:ブラウザ（|対象の|ただし、|同タイトル|このほか|なお、)/u.test(text)) continue;
+    if (!ai && /^(?:ブラウザ（|対象の|ただし、|同タイトル|このほか|なお、|一方で)/u.test(text)) continue;
     if (!ai && /^(?:これ|それ|その)|を伺った。$|に注目です。$/u.test(text) && !detailScore(text)) continue;
     if (!ai && !subject && /^(?:コード|学習済み|モデルは|インストール|これまで|毎週|紹介動画では|Steamでは)/u.test(text)) continue;
-    // A generic entertainment blurb is not a substitute for industry news.
-    if (article.lane !== TECH && /無料(?:で)?(?:配信|放送)|全話|一挙放送|あらすじ|先行カット/u.test(article.title) && !impact.test(text)) continue;
-    if (article.lane !== TECH && !ai && !detailScore(text) && !impact.test(article.title) &&
-        !/制作|開発|インタビュー|運営|放送局|販売|事業|連携|スタジオ|production|develop|studio|interview/iu.test(text)) continue;
+    if (article.lane !== TECH) {
+      // An exact viewing deadline can be useful when it is missing from
+      // the headline. Keep the publisher's wording and the work's name.
+      const until = subject && text.match(/\d{1,2}月\d{1,2}日まで無料(?:で)?(?:公開|配信|放送)/u);
+      const viewing = until && /YouTube|劇場版|アニメ|映画|番組/iu.test(article.title) &&
+        !article.title.includes(until[0].split("まで")[0]) && !uncertain.test(article.title);
+      if (!viewing && /無料(?:で)?(?:配信|放送)|全話|一挙放送|あらすじ|先行カット/u.test(article.title) && !impact.test(text)) continue;
+      if (!viewing && !ai && !detailScore(text) && !impact.test(article.title) &&
+          !/制作|開発|インタビュー|運営|放送局|販売|事業|連携|スタジオ|production|develop|studio|interview/iu.test(text)) continue;
+    }
     const score = (article.priority_score || 0) / 2 + detailScore(text) * 10 +
       (japanese.test(text) === (language === "ja") ? 12 : 0) + (ai ? 12 : 0) +
       (impact.test(article.title) ? 14 : 0) + (subject ? 5 : 0) +
@@ -182,6 +192,8 @@ const industryTopics = [
     [/地上波初放送|broadcast TV premiere/iu, "broadcast TV premieres", "地上波初放送"],
     [/全国ネット.{0,12}放送|全国放送|nationwide broadcast/iu, "national broadcasts", "全国放送"],
     [/特番.{0,50}(?:放送|配信)|記念番組.{0,30}(?:放送|配信)/u, "special programs", "特別番組"],
+    [/YouTube(?:で|にて|上で)?(?:期間限定で?)?無料公開/iu, "free viewing on YouTube", "YouTubeでの無料公開"],
+    [/YouTube(?:で|にて|上で)?プレミア公開/iu, "YouTube premieres", "YouTubeプレミア公開"],
   ]],
   ["Studio decisions", "スタジオの動き", [
     [/事業譲渡|買収|株式取得|\bacquisitions?\b|\bacquires?\b/iu, "acquisitions", "買収・事業譲渡"],

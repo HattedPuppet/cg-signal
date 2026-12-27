@@ -70,11 +70,19 @@ credentials or reader-side requests are needed. The prompt gets only the
 public title, excerpt and lane under temporary IDs. Each excerpt uses up
 to 240 contiguous characters, favoring measurements and production constraints.
 The same request can produce a comparison of two stories and individual notes.
-A comparison requires a separate supporting quote from each story. The
-publisher rechecks the text on each release. The reader rechecks both sources
-against the selected period and source preferences. A match establishes
-provenance but cannot prove the interpretation. Without AI the reader can
+A comparison requires a separate supporting quote from each story. On every
+release the publisher checks for a shared topic in both sources (the titles
+and quoted passages) and in both language versions of the comparison.
+It keeps valid individual notes even when it drops a comparison. The reader
+rechecks both sources against the selected period and source preferences.
+These checks cannot prove the interpretation. Without AI the reader can
 still compare named tools that share a workflow and select intact passages.
+
+When a publisher sends a flat list as its entire RSS description, the
+collector keeps a newline between items. This lets the brief quote a
+complete point even when the publisher omits sentence punctuation.
+The first refresh after upgrading requests the original feeds again.
+If a publisher is unreachable, the reader can still use its cached stories.
 
 The overview considers all eligible stories in the window, including
 headline-only items. If a supported comparison is unavailable, it can

@@ -11,12 +11,12 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v39";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v39";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v39";
-import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v39";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v39";
-import { FeedList } from "./feed-list.mjs?v=20261227-v39";
+} from "./domain.mjs?v=20261227-v40";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v40";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v40";
+import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v40";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v40";
+import { FeedList } from "./feed-list.mjs?v=20261227-v40";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -1474,7 +1474,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v39").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v40").catch(() => {}));
 }
 
 installLanguage(() => {
@@ -1490,7 +1490,7 @@ loadFeed();
 // The private catalog retains its own authenticated storage. Neither it
 // nor an unpaired public reader contacts the optional sync service.
 if (!privateCatalogMode) {
-  import("./pairing.mjs?v=20261227-v39").then(({ installPairing }) => {
+  import("./pairing.mjs?v=20261227-v40").then(({ installPairing }) => {
     pinSync = installPairing({
       readPins(linked) {
         if (linked && localStorage.getItem(storageKeys.pinned) === null) return null;

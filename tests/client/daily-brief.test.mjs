@@ -55,6 +55,45 @@ test("an industry pattern has multiple distinct angles and links only the eligib
   assert.equal(dailyBrief(rows.map(row => ({ ...row, title: rows[0].title })), { now }).industry, null);
 });
 
+test("viewers can find the different ways to watch without counting cancellations or game releases", () => {
+  const rows = ["アニメ『北の海』がYouTubeで無料公開中", "劇場版『夜の森』YouTubeでプレミア公開スタート",
+    "「青空」の制作を追う特番「青空の舞台裏」が来月配信", "『新作ゲーム』を無料公開",
+    "特別映像のYouTubeプレミア公開を中止", "YouTubeで予告を公開"].map(
+    (title, i) => story(String(i), { title, source_id: String(i), lane: "Industry", summary: "" }));
+  rows[2].summary = "撮影の舞台裏や当時の制作現場で使われていた技術を紹介";
+  const report = dailyBrief(rows, { now });
+  assert.deepEqual(report.industry.articles, rows.slice(0, 3));
+  assert.match(report.industry.examples, /YouTube/);
+  assert.equal(report.picks[0].subject, "青空の舞台裏");
+  assert.equal(dailyBrief(rows, { now, muted: new Set(["1"]) }).industry, null);
+});
+
+test("a dated screening and a tool release retain their subjects without repeating a headline", () => {
+  const film = story("movie", { lane: "Industry", title: "劇場版『青空の旅』がYouTubeでプレミア公開",
+    summary: "テレビ版と異なる結末を1月9日まで無料公開。" });
+  const app = story("tool", { title: "MeshMaker 2.0 が公開！最新のモデリングツール",
+    summary: "生成時間は約10秒から数分までで、用途に応じて使い分けることができます。" });
+  assert.deepEqual(dailyBrief([film, app], { now }).picks.map(p => p.subject), ["MeshMaker", "青空の旅"]);
+  for (const changes of [{ title: film.title + "、1月9日まで" }, { title: film.title + "を中止" },
+    { summary: "テレビ版と異なる結末を無料公開。" }, { title: "『青空の旅』のゲーム体験版が登場" }]) {
+    assert.equal(dailyBrief([{ ...film, ...changes }], { now }).picks.length, 0);
+  }
+});
+
+test("an intact technical bullet can explain what a reader will learn, without splitting spaces or clipped conditions", () => {
+  const detail = "光の減衰や影、大気散乱などを数式に頼らない「見え方」として体系化";
+  const lines = ["ハリウッドの監修者が解説した書籍『光と質感の教科書』を国内で今月下旬に発売", detail,
+    "執筆者は、受賞歴のあるハリウッドの現役スーパーバイザー"];
+  const book = story("book", { title: "新刊『光と質感の教科書』発売", summary: lines.join("\n") });
+  const report = dailyBrief([book], { now, period: "today" });
+  assert.equal(report.picks.length, 1);
+  assert.equal(report.picks[0].subject, "光と質感の教科書");
+  assert.equal(report.picks[0].text, detail);
+  assert.equal(briefExcerpt({ ...book, summary: lines.join(" ") }), "");
+  assert.equal(briefExcerpt({ ...book, summary: "x".repeat(899 - detail.length) + "\n" + detail }), "");
+  assert.equal(briefExcerpt({ ...book, related: [{ source_id: "publisher" }] }), "");
+});
+
 test("two different production angles can surface a reading path without AI or usable excerpts", () => {
   const cloud = story("cloud", { title: "Cloud Box | ボリューム雲を作る", summary: "" });
   const trees = story("trees", { title: "樹木生成ツール「Grove」公開", source_id: "extra", summary: "" });
