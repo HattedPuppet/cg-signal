@@ -30,7 +30,7 @@ test("public reader revalidates redirected feeds through its service worker", as
   const files = new Map();
   for (const [dir, names] of Object.entries({
     "mobile/site": ["index.html", "app.js", "feed-list.mjs", "pairing.mjs", "styles.css", "sw.js", "manifest.json"],
-    static: ["domain.mjs", "mobile-view.mjs", "daily-brief.mjs", "daily-brief.css", "language.mjs", "pins.mjs", "pin-sync.mjs", "icon-192.png", "icon-512.png"],
+    static: ["domain.mjs", "mobile-view.mjs", "language.mjs", "pins.mjs", "pin-sync.mjs", "icon-192.png", "icon-512.png"],
   })) {
     for (const name of names) files.set("/" + name, readFileSync(new URL(`../../${dir}/${name}`, import.meta.url)));
   }
@@ -76,16 +76,18 @@ test("public reader revalidates redirected feeds through its service worker", as
     await page.reload();
     await expect(page.locator("#update-status")).toContainText("Offline copy");
     await expect(page.locator("#story-list")).toContainText("Release 2");
-    await page.locator(".bottom-nav [data-open-brief]").click();
-    await expect(page.getByRole("dialog", { name: "Daily brief" })).toContainText("Release 2");
-    await page.keyboard.press("Escape");
+    await expect(page.locator(".bottom-nav button small")).toHaveText(["Latest", "Pinned"]);
+    await page.locator('[data-pin-id="test"]').click();
+    await expect(page.locator("#pinned-total")).toHaveText("1");
     await page.locator("[data-language-toggle]").click();
     await page.reload();
     await expect(page.locator("#story-list")).toContainText("Release 2");
     await expect(page.locator("#update-status")).toContainText("オフライン版");
     expect(await page.evaluate(() => caches.has("unrelated"))).toBe(true);
-    await page.locator(".bottom-nav [data-open-brief]").click();
-    await expect(page.getByRole("dialog", { name: "今日の要点" })).toContainText("この期間は要点をまとめられる本文がまだありません");
+    await expect(page.locator(".bottom-nav button small")).toHaveText(["新着", "ピン留め"]);
+    await page.locator('[data-view="pinned"]').click();
+    await expect(page.locator('[data-pin-id="test"]')).toHaveAttribute("aria-pressed", "true");
+    await page.locator('[data-view="latest"]').click();
     await page.goto(new URL("index.html?lang=ja", page.url()).href);
     await expect(page.locator("#update-status")).toContainText("オフライン版");
     await page.locator("[data-language-toggle]").click();

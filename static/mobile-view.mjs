@@ -1,4 +1,4 @@
-import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261227-v39";
+import { articleCategories, articleSourceIds, articleWithinPublicationWindow, compileSearch } from "./domain.mjs?v=20261227-v40";
 
 const DAY = 86_400_000;
 

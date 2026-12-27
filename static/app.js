@@ -20,8 +20,7 @@ import {
   thumbnailReferenceIsValid,
 } from "./domain.mjs";
 
-import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v39";
-import { installDailyBrief } from "./daily-brief.mjs";
+import { installLanguage, language, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v40";
 
 const apiToken = document.querySelector('meta[name="cg-signal-api-token"]')?.content || "";
 const cloudMode = Boolean(document.querySelector('meta[name="cg-signal-cloud-desktop"]'));
@@ -104,8 +103,6 @@ const state = {
   sessionCutoff: cloudMode ? new Date(Date.now() - 86400000) : parseStoredDate(localStorage.getItem(storageKeys.lastVisit)),
   sessionStartedAt: new Date().toISOString(),
 };
-
-const brief = installDailyBrief(() => ({ payload: state.payload, muted: state.mutedSources }));
 
 let snapshotWindowPreference = state.timeWindow;
 let snapshotWindowChosen = false;
@@ -834,7 +831,6 @@ if ("IntersectionObserver" in window) {
 }
 
 function render() {
-  brief.refresh();
   if (!state.payload) {
     renderUserStateControls();
     return;
@@ -1599,7 +1595,6 @@ document.querySelector("#theme-toggle").addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (brief.dialog.open) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     elements.search.focus();
@@ -1719,7 +1714,6 @@ function showCloudSignIn() {
   window.clearTimeout(historySearchTimer);
   state.historyRequestId++;
   state.payload = null;
-  brief.refresh();
   latestRows = [];
   latestContext = "";
   state.visibleArticleIds = [];

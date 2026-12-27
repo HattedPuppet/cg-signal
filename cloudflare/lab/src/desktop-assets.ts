@@ -3,8 +3,6 @@ import css from "../../../static/styles.css?raw";
 import app from "../../../static/app.js?raw";
 import adapter from "../../../static/cloud-dashboard.mjs?raw";
 import language from "../../../static/language.mjs?raw";
-import brief from "../../../static/daily-brief.mjs?raw";
-import briefStyles from "../../../static/daily-brief.css?raw";
 import domain from "../../../static/domain.mjs?raw";
 import { bookmarkToastCss, bookmarkToastMarkup, privateAssetResponse } from "./mobile-assets.ts";
 
@@ -12,7 +10,6 @@ const shell = html
   .replace(/<meta name="cg-signal-api-token"[^>]*>/, '<meta name="cg-signal-cloud-desktop" content="1" />')
   .replace(/<link rel="(?:alternate icon|manifest)"[^>]*>/g, "")
   .replace('href="/styles.css"', 'href="/desktop/styles.css"')
-  .replace('href="/daily-brief.css"', 'href="/desktop/daily-brief.css"')
   .replace('src="/app.js"', 'src="/desktop/app.js"')
   .replace("A private local dashboard", "A signed-in desktop dashboard")
   .replace("<span>History</span>", "<span>Snapshot history</span>")
@@ -49,7 +46,6 @@ const assets = new Map<string, [string, string]>([
   ["/desktop/", ["text/html; charset=utf-8", shell]],
   ["/desktop/styles.css", ["text/css; charset=utf-8", styles]],
   ["/desktop/language.mjs", [js, language]],
-  ["/desktop/daily-brief.mjs", [js, brief]], ["/desktop/daily-brief.css", ["text/css; charset=utf-8", briefStyles]],
   ["/desktop/app.js", [js, app]],
   ["/desktop/cloud-dashboard.mjs", [js, adapter]],
   ["/desktop/domain.mjs", [js, domain]],

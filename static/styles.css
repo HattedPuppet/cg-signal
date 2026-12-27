@@ -2160,7 +2160,7 @@ body.night .source-stack i {
   .topbar { gap: 8px; }
   .topbar .button-label, .topbar kbd, .refresh-button span:last-child { display: none; }
   .topbar .icon-text-button, .topbar .refresh-button { width: 42px; min-width: 42px; padding: 0; }
-  .topbar .brief-launch, .topbar .language-toggle { width: auto; padding: 0 9px; }
+  .topbar .language-toggle { width: auto; padding: 0 9px; }
   .topbar .search-wrap { min-width: 0; }
 }
 
@@ -2168,7 +2168,6 @@ body.night .source-stack i {
   .main-panel { padding-inline: 14px; }
   .topbar { display: grid; grid-template-columns: 42px minmax(0, 1fr); }
   .topbar-actions { grid-column: 1 / -1; gap: 5px; }
-  .topbar .brief-launch { flex: 1; }
   .search-wrap, .search-box { width: 100%; }
   .search-help { left: -50px; width: calc(100% + 50px); }
   .search-help p { display: grid; gap: 2px; }
