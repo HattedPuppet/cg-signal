@@ -1,8 +1,11 @@
-const CACHE_NAME = "cg-signal-mobile-v38";
-const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v38", "./app.js?v=20261227-v38", "./domain.mjs?v=20261227-v38", "./feed-list.mjs?v=20261227-v38", "./language.mjs?v=20261227-v38", "./pins.mjs?v=20261227-v38", "./pairing.mjs?v=20261227-v38", "./pin-sync.mjs?v=20261227-v38", "./mobile-view.mjs?v=20261227-v38", "./sw.js?v=20261227-v38", "./daily-brief.mjs?v=20261227-v38", "./daily-brief.css?v=20261227-v38", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "cg-signal-mobile-v39";
+const SHELL = ["./", "./index.html", "./styles.css?v=20261227-v39", "./app.js?v=20261227-v39", "./domain.mjs?v=20261227-v39", "./feed-list.mjs?v=20261227-v39", "./language.mjs?v=20261227-v39", "./pins.mjs?v=20261227-v39", "./pairing.mjs?v=20261227-v39", "./pin-sync.mjs?v=20261227-v39", "./mobile-view.mjs?v=20261227-v39", "./sw.js?v=20261227-v39", "./daily-brief.mjs?v=20261227-v39", "./daily-brief.css?v=20261227-v39", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
+  // The browser's HTTP cache may still contain the previous index even
+  // though the application cache has a new name. Install one fresh shell.
+  const requests = SHELL.map(path => new Request(path, { cache: "reload" }));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(requests)));
   self.skipWaiting();
 });
 
@@ -18,11 +21,16 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  const scope = new URL("./", self.location.href).pathname;
+  const reader = event.request.mode === "navigate" && (url.pathname === scope || url.pathname === scope + "index.html");
+  const network = reader ? fetch(event.request, { cache: "no-cache" }) : fetch(event.request);
 
   event.respondWith(
-    fetch(event.request)
+    network
       .then(async (response) => {
-        if (response.ok) {
+        // Language and filters are read by the app from the address. Keep
+        // a single installed document for every offline reader URL.
+        if (response.ok && !reader) {
           try {
             const cache = await caches.open(CACHE_NAME);
             await cache.put(event.request, response.clone());
@@ -36,12 +44,11 @@ self.addEventListener("fetch", (event) => {
         // An older worker can finish a request after activation. Read only
         // this release, even when other apps share the site's Cache Storage.
         const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(event.request);
-        if (!cached && event.request.mode === "navigate") {
-          const scope = new URL("./", self.location.href).pathname;
-          if (url.pathname === scope || url.pathname === scope + "index.html") {
-            return (await cache.match("./")) || Response.error();
-          }
+        const cached = await cache.match(reader ? "./" : event.request);
+        if (!cached && (url.pathname === scope + "feed.json" || url.pathname.startsWith(scope + "thumbnails/"))) {
+          // A new release may go offline before it sees the feed or every
+          // thumbnail. Let the app use saved data and its image placeholder.
+          return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
         }
         if (!cached) return Response.error();
         if (!url.pathname.endsWith("/feed.json")) return cached;
