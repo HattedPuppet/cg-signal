@@ -270,10 +270,11 @@ function refreshPinLinks({ changed = false, backfill = false } = {}) {
 
 // Make the visible ID list durable only after its links. If a write fails
 // (e.g. a quota error), restore the old values, including the sync baseline.
-function storePinFile(file, sessionKey, sessionValue) {
+function storePinFile(file, sessionKey, sessionValue, deviceKey, deviceId) {
   const changes = [[storageKeys.pinLinks, JSON.stringify(file.links)],
     [storageKeys.pinned, JSON.stringify(file.article_ids)]];
   if (sessionKey) changes.push([sessionKey, sessionValue]);
+  if (deviceKey && deviceId) changes.push([deviceKey, deviceId]);
   const saved = [];
   try {
     for (const [key, value] of changes) {
@@ -1502,8 +1503,8 @@ if (!privateCatalogMode && window.top === window &&
         if (!syncStoredPins()) return null;
         return pinBackup(state.pinned, state.pinLinks);
       },
-      savePins(file, sessionKey, sessionValue) {
-        if (!storePinFile(file, sessionKey, sessionValue)) return false;
+      savePins(file, sessionKey, sessionValue, deviceKey, deviceId) {
+        if (!storePinFile(file, sessionKey, sessionValue, deviceKey, deviceId)) return false;
         syncStoredPins({ backfill: true });
         if (state.pinned.size < PIN_LIMIT) state.pinLimitReached = false;
         render();

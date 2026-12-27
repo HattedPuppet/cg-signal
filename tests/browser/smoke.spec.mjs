@@ -1088,16 +1088,16 @@ for (const blocked of ["writes", "writes and removals"]) {
       expect(await deviceKeyCount(page)).toBe(1);
       await page.evaluate(all => {
         const { setItem, removeItem } = Storage.prototype;
-        const clear = IDBObjectStore.prototype.clear;
+        const removeKey = IDBObjectStore.prototype.delete;
         window.restoreStorage = () => {
           Object.assign(Storage.prototype, { setItem, removeItem });
-          IDBObjectStore.prototype.clear = clear;
+          IDBObjectStore.prototype.delete = removeKey;
         };
         const reject = () => { throw new DOMException("Quota exceeded", "QuotaExceededError"); };
         Storage.prototype.setItem = reject;
         if (all) {
           Storage.prototype.removeItem = reject;
-          IDBObjectStore.prototype.clear = reject;
+          IDBObjectStore.prototype.delete = reject;
         }
       }, blocked !== "writes");
       const count = requests.length;
@@ -1127,6 +1127,77 @@ for (const blocked of ["writes", "writes and removals"]) {
       expect(requests.length).toBe(count);
       await expectCleanBrowser(guard);
     } finally { await page.close(); }
+  });
+}
+
+for (const delayed of [false, true]) {
+  test("an old removal retry cannot erase a fresh main device" + (delayed ? " with delayed storage events" : ""), async ({ browser }) => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const first = await context.newPage();
+    // Register before the app so the old tab cannot observe any of the
+    // second tab's progress until the user taps the stale retry button.
+    if (delayed) await first.addInitScript(() => {
+      window.addEventListener("storage", event => event.stopImmediatePropagation(), { capture: true });
+    });
+    const guard = await installBrowserGuards(first);
+    const { fetcher } = pinStoreFixture(pinWorker, new URL(readerSite).origin);
+    const session = page => page.evaluate(() => JSON.parse(localStorage.getItem("cg-signal-mobile:pin-sync-v1")));
+    const open = async page => {
+      await localReader(page, readerSite);
+      await page.route(syncSite + "**", async route => {
+        const request = route.request();
+        const response = await fetcher(request.url(), {
+          method: request.method(), headers: await request.allHeaders(), body: request.postDataBuffer() || undefined,
+        });
+        await route.fulfill({
+          status: response.status, headers: Object.fromEntries(response.headers),
+          body: response.body ? Buffer.from(await response.arrayBuffer()) : undefined,
+        });
+      });
+      await page.goto(readerSite + "?lang=en");
+      await page.locator('[data-view="pinned"]').click();
+      await page.locator("#pin-sync summary").click();
+    };
+    const create = async page => {
+      await page.locator("#sync-create").click();
+      await page.locator("#sync-cancel").click();
+      await expect(page.locator("#sync-invite")).toBeHidden();
+      return session(page);
+    };
+    try {
+      await open(first);
+      const original = await create(first);
+      await first.evaluate(() => {
+        const remove = IDBObjectStore.prototype.delete;
+        IDBObjectStore.prototype.delete = function () {
+          IDBObjectStore.prototype.delete = remove;
+          throw new DOMException("Temporarily blocked", "SecurityError");
+        };
+      });
+      first.once("dialog", dialog => dialog.accept());
+      await first.locator("#sync-leave").click();
+      await expect(first.locator("#sync-clean")).toBeVisible();
+
+      const second = await context.newPage();
+      second.on("pageerror", error => guard.pageErrors.push(error));
+      await open(second);
+      await second.locator("#sync-clean").click();
+      await expect(second.locator("#sync-state")).toHaveText("This browser only");
+      expect(await deviceKeyCount(second)).toBe(0);
+      const fresh = await create(second);
+      expect(fresh.device).not.toBe(original.device);
+      if (delayed) {
+        await expect(first.locator("#sync-clean")).toBeVisible();
+        await first.locator("#sync-clean").click();
+      }
+      await expect(first.locator("#sync-clean")).toBeHidden();
+      await expect(first.locator("#sync-id")).toContainText(fresh.device.slice(0, 8));
+      expect(await session(second)).toEqual(fresh);
+      expect(await deviceKeyCount(second)).toBe(1);
+      await second.locator("#sync-retry").click();
+      await expect(second.locator("#sync-message")).toContainText("Last sync");
+      await expectCleanBrowser(guard);
+    } finally { await context.close(); }
   });
 }
 
@@ -1163,6 +1234,8 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
   const requests = [];
   let releaseStatus;
   const statusGate = new Promise(resolve => { releaseStatus = resolve; });
+  let holdNextPoll = false, oldPollInFlight = false, releaseOldPoll;
+  const oldPoll = new Promise(resolve => { releaseOldPoll = resolve; });
   const guards = [];
   let interrupted = false, reconnected = false;
   async function relay(route) {
@@ -1175,6 +1248,11 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
       if (path === "/v2/devices") await statusGate;
     }
     const response = await fetcher(request.url(), { method: request.method(), headers, body });
+    if (holdNextPoll && path === "/v2/devices" && response.status === 200) {
+      holdNextPoll = false;
+      oldPollInFlight = true;
+      await oldPoll;
+    }
     if (loseFirstReply && !interrupted && path === "/v2/write" && request.method() === "POST" && response.status === 204) {
       interrupted = true;
       return route.abort("internetdisconnected");
@@ -1228,9 +1306,17 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
     await mobile.locator("#sync-input").fill(first);
     await mobile.locator("#sync-join").click();
     await expect(mobile.locator("#sync-check")).toHaveText(/^\d{6}$/);
-    await mobile.locator("#sync-stop").click();
-    await expect.poll(() => requests.some(r => r.path === "/v2/cancel")).toBe(true);
+    // A pre-cancellation result arrives after the user resumes the owner
+    // tab. It must recheck the invitation even when a poll was in flight.
+    holdNextPoll = true;
     await resume(desktop);
+    await expect.poll(() => oldPollInFlight).toBe(true);
+    const cancelResponse = mobile.waitForResponse(response =>
+      response.url() === syncSite + "v2/cancel" && response.request().method() === "POST");
+    await mobile.locator("#sync-stop").click();
+    expect((await cancelResponse).status()).toBe(204);
+    await resume(desktop);
+    releaseOldPoll();
     await expect(desktop.locator("#sync-invite")).toBeHidden();
     await expect(desktop.locator("#sync-approve")).toBeHidden();
     expect(await session(mobile)).toBeNull();
@@ -1338,18 +1424,26 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
       await expect(mobile.locator("#sync-message")).toContainText("アクセスは停止");
 
       // Damaged checkpoint metadata must not strand an owner credential.
-      // Simulate blocked IndexedDB deletion, then retry from a fresh page.
+      // Marker writes and key deletion fail together. The non-secret device
+      // ID must still allow a retry from a fresh page.
       expect(await deviceKeyCount(desktop)).toBe(1);
       await desktop.evaluate(() => {
         const k = "cg-signal-mobile:pin-sync-v1";
         const old = JSON.parse(localStorage.getItem(k));
         localStorage.setItem(k, JSON.stringify({ ...old, links: -1 }));
-        IDBObjectStore.prototype.clear = () => { throw new DOMException("Blocked", "SecurityError"); };
+        const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === k) throw new DOMException("Full", "QuotaExceededError");
+          return set.call(this, key, value);
+        };
+        IDBObjectStore.prototype.delete = () => { throw new DOMException("Blocked", "SecurityError"); };
       });
       desktop.once("dialog", dialog => dialog.accept());
       await desktop.locator("#sync-leave").click();
       await expect(desktop.locator("#sync-clean")).toBeVisible();
       await expect(desktop.locator("#sync-state")).toHaveText("同期オフ");
+      expect(await session(desktop)).toBeNull();
+      expect(await desktop.evaluate(() => localStorage.getItem("cg-signal-mobile:pin-device-v2"))).toBe(main.device);
       const stopped = requests.length;
       await desktop.reload();
       await open(desktop);
@@ -1359,6 +1453,7 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
       await expect(desktop.locator("#sync-state")).toHaveText("このブラウザのみ");
       expect(await deviceKeyCount(desktop)).toBe(0);
       expect(await session(desktop)).toBeNull();
+      expect(await desktop.evaluate(() => localStorage.getItem("cg-signal-mobile:pin-device-v2"))).toBeNull();
       expect(await desktop.evaluate(k => JSON.parse(localStorage.getItem(k)).length, pinned)).toBe(1500);
       expect(requests.length).toBe(stopped);
       for (const guard of guards) await expectCleanBrowser(guard);
@@ -1426,6 +1521,7 @@ async function pairingScenario(browser, { loseFirstReply = false, fullList = fal
     for (const guard of guards) await expectCleanBrowser(guard);
   } finally {
     releaseStatus();
+    releaseOldPoll();
     await mobile.close();
     await desktop.close();
   }

@@ -105,7 +105,10 @@ Closing a waiting tab may require a fresh code.
 A non-extractable 256-bit HKDF seed in IndexedDB derives a distinct access
 token and wrapping key per device. The stored session in
 `cg-signal-mobile:pin-sync-v1` keeps the group ID, device ID and last
-confirmed pin metadata. The relay receives bearer credentials over HTTPS
+confirmed pin metadata. A second non-secret copy of the device ID stays
+in `cg-signal-mobile:pin-device-v2` until browser key deletion succeeds.
+Each removal attempt targets only that ID, including after a reload or a
+retry from another tab. The relay receives bearer credentials over HTTPS
 and stores their digests. It sees membership, sizes, timing and revisions.
 Pins have the same link metadata as a backup. AES-GCM protects both the
 snapshot and individually wrapped snapshot keys, using fresh 96-bit IVs
