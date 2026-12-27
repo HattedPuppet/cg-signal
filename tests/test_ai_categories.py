@@ -219,6 +219,32 @@ class AiCategoriesTests(unittest.TestCase):
         self.assertEqual(sum("story_type" in article for article in labels["articles"]), 24)
         self.assertEqual(ai.classify(original, {}, lambda *_args, **_kwargs: {"success": False}), original)
 
+    def test_only_classification_uses_the_available_category_batches(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "dist"
+            output = source.parent / "output"
+            source.mkdir()
+            baseline = feed(story(1, story_type_source="model"))
+            (source / "feed.json").write_text(json.dumps(baseline), encoding="utf-8")
+            args = ["ai", "--source", str(source), "--output", str(output),
+                    "--cache", str(source.parent / "labels.json")]
+
+            def classify(data, labels, run):
+                run({"a1": ai.evidence_for(data["articles"][0])}, timeout=5)
+                return data
+
+            with (patch("sys.argv", args), patch.dict("os.environ", {
+                    "CG_SIGNAL_WORKERS_AI_ACCOUNT_ID": "a" * 32, "CG_SIGNAL_WORKERS_AI_TOKEN": "fixture-" * 4}),
+                    patch.object(ai, "classify", classify), patch.object(ai, "infer", return_value=response({})) as infer,
+                    patch.object(ai, "reserve_neurons") as reserve):
+                ai.main()
+            infer.assert_called_once()
+            reserve.assert_called_once()
+            self.assertEqual(reserve.call_args.args[0], source.parent / "ai-usage.json")
+            self.assertEqual(infer.call_args.kwargs["prompt"], ai.PROMPT)
+            self.assertEqual(json.loads((output / "feed.json").read_bytes()), baseline)
+            self.assertFalse((source.parent / "ai-brief.json").exists())
+
     def test_release_copy_keeps_bookmark_records_byte_identical(self):
         original = feed(story(1))
         row = {**story(1), "lane": "Tech & Development", "story_type": ai.TOOLS}

@@ -163,19 +163,16 @@ test("desktop dashboard serves and persists the fixture workflow", async ({ page
   await expect(page.locator("#sidebar-toggle")).toHaveAccessibleName("ナビゲーションを開く");
   await expect(page.locator("#sidebar-toggle")).toHaveAttribute("title", "ナビゲーションを開く");
   await expect(page.locator("#search-input")).toHaveValue("Unreal");
-  await expect(page.locator("[data-open-brief]")).toHaveText("今日の要点");
+  await expect(page.locator("[data-open-brief], #daily-brief")).toHaveCount(0);
   await expect(cards.first()).toContainText("レンダリング・シェーダー");
   await expect(cards.first()).toContainText("Unreal Engine Rendering Techniques");
   await page.locator("[data-language-toggle]").click();
   await expect(page.locator("#sidebar-toggle")).toHaveAccessibleName("Show navigation panel");
-  await page.locator("[data-open-brief]").click();
-  const brief = page.getByRole("dialog", { name: "Daily brief" });
-  await expect(brief.locator(".brief-story")).toHaveCount(2);
-  await expect(brief).toContainText("Blender Lighting Workflow");
-  await page.keyboard.press("Escape");
-  await expect(brief).toBeHidden();
   await expect(page.locator("#search-input")).toHaveValue("Unreal");
-  await page.locator("#search-input").fill("");
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#search-input")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#search-input")).toHaveValue("");
   await expect(cards).toHaveCount(2);
 
   const stateResponse = page.waitForResponse(
@@ -194,16 +191,12 @@ test("desktop dashboard serves and persists the fixture workflow", async ({ page
   await expect(page.locator('textarea[data-note-id="smoke-blender-article"]')).toHaveCount(0);
   await page.reload();
   await expect(page.locator('[data-save-id="smoke-blender-article"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("[data-open-brief]")).toBeEnabled();
   for (const width of [1024, 390, 320]) {
     await page.setViewportSize({ width, height: 740 });
     await page.locator("#search-input").focus();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.locator("#search-input").blur();
-    await page.locator("[data-open-brief]").click();
-    await expect(brief).toBeVisible();
-    expect(await brief.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-language-toggle]")).toBeVisible();
   }
   await expectCleanBrowser(guards);
 });
@@ -916,77 +909,37 @@ test("mobile feed survives an offline reload through its service worker", async 
   }
 });
 
-test("public brief adapts to phone and wide screens, respects source settings and preserves the feed", async ({ page }) => {
+test("public navigation uses the available width for Latest and Pinned on phones and desktop", async ({ page }) => {
   const guards = await installBrowserGuards(page);
-  await page.setViewportSize({ width: 320, height: 690 });
   await page.addInitScript(() => localStorage.setItem("cg-signal-mobile:disabled-sources", '["smoke-unreal-source"]'));
   await page.goto(fixtureUrls.mobile_url);
-  await expect(page.locator("#brief-preview")).toBeHidden();
-  await page.locator('[data-lane="Industry"]').click();
-  const launch = page.locator(".bottom-nav [data-open-brief]");
-  await launch.click();
-  const dialog = page.getByRole("dialog", { name: "Daily brief" });
-  await expect(dialog.locator(".brief-story")).toHaveCount(1);
-  await expect(dialog).toContainText("JST");
-  await expect(dialog).toContainText("Blender Lighting Workflow");
-  await expect(dialog).not.toContainText("Unreal");
-  await dialog.getByRole("button", { name: "Yesterday" }).click();
-  await expect(dialog.locator('[data-period="yesterday"]')).toHaveAttribute("aria-pressed", "true");
-  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await page.keyboard.press("Escape");
-  await expect(launch).toBeFocused();
-  await expect(page.locator('[data-lane="Industry"]')).toHaveAttribute("aria-pressed", "true");
-  for (const width of [320, 768, 1000, 1366]) {
+  const nav = page.locator(".bottom-nav");
+  await expect(nav.locator("button small")).toHaveText(["Latest", "Pinned"]);
+  await expect(page.locator("[data-open-brief], #daily-brief, .brief-panel")).toHaveCount(0);
+  await expect(page.locator("#story-list h3")).toHaveText(["Blender Lighting Workflow"]);
+  await page.locator('[data-pin-id="smoke-blender-article"]').click();
+  await expect(page.locator("#pinned-total")).toHaveText("1");
+  for (const width of [320, 390, 768, 1000, 1366]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(page.locator("#brief-preview .brief-link")).toHaveCount(width < 1000 ? 0 : 1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect(nav).toHaveCSS("position", width < 1000 ? "fixed" : "static");
+    const geometry = await nav.evaluate(el => {
+      const [latest, pinned] = [...el.querySelectorAll("button")].map(b => b.getBoundingClientRect());
+      const css = getComputedStyle(el);
+      return {
+        used: latest.width + pinned.width,
+        available: el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+        overlap: pinned.right > document.querySelector("#scroll-top-button").getBoundingClientRect().left,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    expect(Math.abs(geometry.used - geometry.available)).toBeLessThan(1);
+    expect(geometry.overlap || geometry.overflow).toBe(false);
+    await nav.locator('[data-view="pinned"]').click();
+    await expect(page.locator("#backup-pins")).toBeVisible();
+    await expect(page.locator("#story-list h3")).toHaveText(["Blender Lighting Workflow"]);
+    await nav.locator('[data-view="latest"]').click();
+    await expect(page.locator("#backup-pins")).toBeHidden();
   }
-  await page.locator(".brief-panel [data-open-brief]").click();
-  await expect(dialog.locator('[data-period="day"]')).toHaveAttribute("aria-pressed", "true");
-  await dialog.getByRole("button", { name: "Close daily brief" }).click();
-  await expect(dialog).toBeHidden();
-  await expectCleanBrowser(guards);
-});
-
-test("Japanese brief groups distinct topics on both layouts when publisher text is sparse", async ({ page }) => {
-  const guards = await installBrowserGuards(page);
-  const url = fixtureUrls.mobile_url;
-  const payload = await (await page.request.get(url + "feed.json")).json();
-  const sample = payload.articles.find(row => row.id === "smoke-unreal-article");
-  const titles = ["Cloud Lab | ボリューム雲を作る", "樹木生成ツール「Forest」公開",
-    "新作の体験版を配信", "ベータテストが決定", "春に早期アクセスへ"];
-  const now = Date.parse("2026-12-26T12:00:00+09:00");
-  await page.clock.setFixedTime(new Date(now));
-  payload.generated_at = new Date(now).toISOString();
-  payload.articles = titles.map((title, i) => ({ ...sample, title, id: "topic-" + i,
-    url: "https://example.test/topic-" + i, summary: "", published_at: new Date(now - 60_000 * (i + 1)).toISOString(),
-    lane: i < 2 ? "Tech & Development" : "Industry" }));
-  await page.route("**/feed.json", route => route.fulfill({ json: payload }));
-  await page.setViewportSize({ width: 320, height: 690 });
-  await page.goto(url + "?lang=ja");
-  await page.locator(".bottom-nav [data-open-brief]").click();
-  const dialog = page.locator("#daily-brief");
-  const groups = dialog.locator(".brief-coverage");
-  await expect(groups).toHaveCount(2);
-  await expect(groups.nth(0).locator("summary")).toContainText("背景の作り方（記事2件）");
-  await expect(groups.nth(0).locator("summary")).toContainText("雲の表現（Cloud Lab）、植生（Forest）");
-  await expect(groups.nth(1).locator("summary")).toContainText("試遊の動向（記事3件）");
-  for (const summary of await groups.locator("summary").all()) await summary.click();
-  await expect(groups.locator("a")).toHaveCount(5);
-  for (const { title, url } of payload.articles) {
-    await expect(groups.getByRole("link", { name: title })).toHaveAttribute("href", url);
-  }
-  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await dialog.locator('[data-period="yesterday"]').click();
-  await expect(groups).toHaveCount(0);
-  await dialog.locator(".brief-close").click();
-  await page.setViewportSize({ width: 1024, height: 800 });
-  const preview = page.locator("#brief-preview .brief-coverage");
-  await expect(preview).toHaveCount(2);
-  await expect(preview.locator("a")).toHaveCount(5);
-  await page.locator("[data-language-toggle]").click();
-  await expect(preview.nth(1).locator("summary")).toContainText("Game previews (3 stories)");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expectCleanBrowser(guards);
 });
 
@@ -999,49 +952,23 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     const url = fixtureUrls.mobile_url;
     const payload = await (await page.request.get(url + "feed.json")).json();
     const article = payload.articles.find(row => row.id === "smoke-unreal-article");
-    const tip = { id: article.id, quote: "real-time scenes", ja: "Unreal Engineでリアルタイム描画の手順を試せます。",
-      en: "Follow the rendering workflow for a real-time scene." };
-    payload.reading_tips = [tip];
-    const other = payload.articles.find(row => row.id === "smoke-blender-article");
-    // Keep both sources in the same JST day, even if CI runs just after midnight.
-    const noon = Date.parse("2026-12-23T12:00:00+09:00");
-    await page.clock.setFixedTime(new Date(noon));
-    payload.generated_at = new Date(noon).toISOString();
-    article.published_at = new Date(noon - 300_000).toISOString();
-    other.published_at = new Date(noon - 360_000).toISOString();
-    const comparison = {
-      ja: "リアルタイム描画の手順と、制作向けの光とマテリアルの調整を比較できます。",
-      en: "Compare real-time rendering with a production lighting workflow.",
-      sources: [{ id: article.id, quote: tip.quote }, { id: other.id, quote: "material workflow" }],
-    };
-    payload.brief_leads = [comparison];
+    // A cached feed from a previous release may still contain these fields.
+    payload.reading_tips = [{ id: article.id, ja: "旧要約", en: "Old note" }];
+    payload.brief_leads = [{ ja: "旧比較", en: "Old comparison" }];
     await page.route("**/feed.json", route => route.fulfill({ json: payload }));
     await page.goto(url + "?lang=ja");
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
     const button = page.locator("[data-language-toggle]");
     const pin = page.locator('[data-pin-id="smoke-unreal-article"]');
-    const launch = page.locator(".bottom-nav [data-open-brief]");
     await expect(button).toHaveText("English");
     await page.locator('[data-lane="Tech & Development"]').click();
     await pin.click();
     await expect(page.locator("#pinned-total")).toHaveText("1");
-    await launch.click();
-    const dialog = page.locator("#daily-brief");
-    await expect(dialog).toHaveAccessibleName("今日の要点");
-    await expect(dialog.locator(".brief-focus")).toContainText("AIによる比較");
-    await expect(dialog.locator(".brief-focus")).toContainText(comparison.ja);
-    await expect(dialog.locator(".brief-focus a").nth(0)).toHaveAttribute("href", article.url);
-    await expect(dialog.locator(".brief-focus a").nth(1)).toHaveAttribute("href", other.url);
-    await expect(dialog.locator(".brief-story").first()).toContainText("AI要約");
-    await expect(dialog.getByRole("link", { name: tip.ja })).toHaveAttribute("href", article.url);
-    await expect(dialog.getByText(article.title, { exact: true })).toBeHidden();
-    await dialog.locator("summary").click();
-    await expect(dialog.getByText(article.title, { exact: true })).toBeVisible();
-    await dialog.locator(".brief-close").click();
+    await expect(page.locator(".bottom-nav button small")).toHaveText(["新着", "ピン留め"]);
+    await expect(page.locator("#story-list")).toContainText(article.title);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(page.locator("#brief-preview .brief-focus")).toContainText(comparison.ja);
-    await expect(page.locator("#brief-preview .brief-peek").first()).toContainText("AI要約");
-    await expect(page.locator("#brief-preview .brief-peek").last()).toContainText("抜粋");
+    await expect(page.locator(".reader-rail")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(/今日の要点|旧要約|旧比較/);
     await page.setViewportSize({ width: 320, height: 690 });
     await page.goto(url);
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
@@ -1053,12 +980,8 @@ test("the Japanese link, remembered language and in-place toggle keep original s
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(pin).toHaveAttribute("aria-pressed", "true");
     await expect(pin).toHaveAccessibleName("Unpin " + article.title);
-    await launch.click();
-    await expect(dialog.getByRole("link", { name: tip.en })).toHaveAttribute("href", article.url);
-    await expect(dialog.locator(".brief-focus")).toContainText(comparison.en);
-    await dialog.locator('[data-period="yesterday"]').click();
-    await expect(dialog.locator(".brief-focus")).toHaveCount(0);
-    await dialog.locator(".brief-close").click();
+    await expect(page.locator(".bottom-nav button small")).toHaveText(["Latest", "Pinned"]);
+    await expect(page.locator("body")).not.toContainText(/Daily brief|Old note|Old comparison/);
     await button.click();
     await page.locator('[data-view="pinned"]').click();
     await expect(page.locator("#backup-pins")).toHaveText("バックアップ");
@@ -1239,7 +1162,7 @@ test.describe("mobile pinned links", () => {
       await expect(second.locator("#story-list").getByRole("link", { name: "Blender Lighting Workflow" }))
         .toHaveAttribute("href", "https://example.test/articles/blender-lighting");
       await expect(second.locator("#backup-pins")).toBeEnabled();
-      await expect(second.locator(".bottom-nav [data-open-brief]")).toBeDisabled();
+      await expect(second.locator(".bottom-nav [data-open-brief]")).toHaveCount(0);
       await expectCleanBrowser(nextGuards);
     } finally {
       await second.close();

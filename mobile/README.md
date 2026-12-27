@@ -54,47 +54,12 @@ anchor across reloads. The public reader remembers the section selected in
 Latest and the publication window between tabs. Tech filters use existing
 story labels and fall back to topic tags. Articles without a match remain in All tech.
 
-At 1,000 CSS pixels and above the public reader places navigation and daily
-highlights beside the feed. On smaller screens navigation stays at the bottom.
-Switch the interface with **日本語 / English**, or open `?lang=ja` or
-`?lang=en`. The preference is local. Publisher text stays in its original
-language. The shared `static/daily-brief.mjs` presents up to three linked
-details from the loaded feed for the last 24 hours, today or yesterday in
-Japan time. An offline copy works too.
-
-When the existing category enrichment is enabled, `mobile/ai_brief.py` can
-borrow one unused classification request after labels are assigned. It uses
-the same daily estimate and limits attempts to once per eight hours via the
-publisher's Actions cache. A cache miss can reset the estimate. No new model
-credentials or reader-side requests are needed. The prompt gets only the
-public title, excerpt and lane under temporary IDs. Each excerpt uses up
-to 240 contiguous characters, favoring measurements and production constraints.
-The same request can produce a comparison of two stories and individual notes.
-A comparison requires a separate supporting quote from each story. On every
-release the publisher checks for a shared topic in both sources (the titles
-and quoted passages) and in both language versions of the comparison.
-It keeps valid individual notes even when it drops a comparison. The reader
-rechecks both sources against the selected period and source preferences.
-These checks cannot prove the interpretation. Without AI the reader can
-still compare named tools that share a workflow and select intact passages.
-
-When a publisher sends a flat list as its entire RSS description, the
-collector keeps a newline between independent items. The reader normally
-keeps the list together. For Japanese books or talks it can also quote
-a complete teaching point even if the publisher omits sentence punctuation.
-The first refresh after upgrading requests the original feeds again.
-If a publisher is unreachable, the reader can still use its cached stories.
-
-The overview considers all eligible stories in the window, including
-headline-only items. If a supported comparison is unavailable, it can
-instead group production coverage with two distinct angles. Industry
-groups require three or more articles across at least two angles. Only
-one group per lane is shown. Expand a group to check every original. The
-counts refer to articles, so several reports may describe one event.
-Grouping happens in the browser and needs no extra model calls.
-No general trend is inferred from a software tag count.
-The release copy alone carries these tips. Baseline history, the separate
-`briefing.json` artifact and bookmark lookup records remain unchanged.
+At 1,000 CSS pixels and above the public reader places **Latest**,
+**Pinned** and pin tools beside the feed. On smaller screens navigation
+stays at the bottom. Switch the interface with **日本語 / English**, or
+open `?lang=ja` or `?lang=en`. The preference is local. Publisher text
+stays in its original language. Use **Filters → Last 24 hours** to see
+recent articles. The separate `briefing.json` export remains available.
 
 Public pins retain the `cg-signal-mobile:pinned` and
 `cg-signal-mobile:pin-links` storage keys across releases. The service worker

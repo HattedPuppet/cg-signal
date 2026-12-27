@@ -702,14 +702,15 @@ class MobileExportTests(unittest.TestCase):
         revision = re.search(r'app\.js\?v=(\d+-v(\d+))"', html)
         self.assertIsNotNone(revision)
         version, sequence = revision.groups()
-        self.assertGreaterEqual(int(sequence), 26)
+        self.assertGreaterEqual(int(sequence), 40)
+        self.assertNotIn("daily-brief", html + javascript + worker)
         self.assertIn(f"styles.css?v={version}", html)
         self.assertIn(f'register("./sw.js?v={version}")', javascript)
         self.assertIn(f'const CACHE_NAME = "cg-signal-mobile-v{sequence}"', worker)
         for asset in ("app.js", "styles.css", "sw.js"):
             self.assertIn(f"{asset}?v={version}", worker)
         selector = (MODULE_PATH.parents[1] / "static" / "mobile-view.mjs").read_text(encoding="utf-8")
-        for module in ("domain.mjs", "mobile-view.mjs", "feed-list.mjs", "daily-brief.mjs", "language.mjs", "pins.mjs"):
+        for module in ("domain.mjs", "mobile-view.mjs", "feed-list.mjs", "language.mjs", "pins.mjs"):
             specifier = f'"./{module}?v={version}"'
             self.assertIn(f"from {specifier}", javascript)
             self.assertIn(specifier, worker)
@@ -717,8 +718,6 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn(f'import("./pairing.mjs?v={version}")', javascript)
         for name in ("pin-sync.mjs", "pairing.mjs"):
             self.assertIn(f'"./{name}?v={version}"', worker)
-        self.assertIn(f'daily-brief.css?v={version}', html)
-        self.assertIn(f'daily-brief.css?v={version}', worker)
         self.assertIn('fetch("./feed.json", { cache: "no-cache", credentials: "omit", signal: controller.signal })', javascript)
         self.assertNotIn("reload(", javascript)
         self.assertIn(".then(async (response) =>", worker)
@@ -800,7 +799,7 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn(".source-manage-button", styles)
         self.assertIn(".source-manager-item.is-enabled", styles)
 
-    def test_mobile_feed_has_pins_and_an_optional_daily_brief_without_read_tracking(self):
+    def test_mobile_feed_has_pins_and_no_daily_brief_or_read_tracking(self):
         site = MODULE_PATH.parent / "site"
         html = (site / "index.html").read_text(encoding="utf-8")
         javascript = (site / "app.js").read_text(encoding="utf-8")
@@ -814,9 +813,9 @@ class MobileExportTests(unittest.TestCase):
         self.assertNotIn("currentIds.has(id)", javascript)
         self.assertNotIn("state.read", javascript)
         self.assertNotIn("data-read-id", javascript)
-        self.assertIn("data-open-brief", html)
-        self.assertIn("installDailyBrief", javascript)
-        self.assertIn(".brief-panel", styles)
+        self.assertNotIn("data-open-brief", html)
+        self.assertNotIn("installDailyBrief", javascript)
+        self.assertNotIn(".brief-panel", styles)
         self.assertIn('id="backup-pins"', html)
         self.assertIn('id="restore-pins"', html)
         self.assertIn("data-pin-id", javascript)
@@ -852,7 +851,7 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn('data-view="latest"', html)
         self.assertIn('data-view="pinned"', html)
         self.assertIn('view: saved.view === "pinned" ? "pinned" : "latest"', javascript)
-        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr));", styles)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", styles)
 
 
 if __name__ == "__main__":

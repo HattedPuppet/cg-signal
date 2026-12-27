@@ -1,4 +1,3 @@
-import json
 import tempfile
 import time
 import unittest
@@ -255,34 +254,6 @@ class ConditionalFeedRequestTests(ServiceTestCase):
             "feed": "https://example.com/feed.xml", "etag": '"feed-v2"',
             "last_modified": "Thu, 30 Jul 2026 00:00:00 GMT", "articles": [cached_article()],
         }
-
-    def test_flattened_list_cache_refreshes_once_and_keeps_articles_on_failure(self):
-        path = self.service.paths.feed_source_cache_file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"schema_version": 2, "sources": {"example": self.cache_entry()}}))
-        old = self.service.read_feed_source_cache()
-        with mock.patch.object(self.service.http, "get", side_effect=TimeoutError()) as get:
-            failed = self.service.fetch_source(source_fixture(), old["example"])
-        self.assertNotIn("If-None-Match", get.call_args.kwargs["headers"])
-        self.assertNotIn("If-Modified-Since", get.call_args.kwargs["headers"])
-        self.assertTrue(failed["used_stale_cache"])
-        self.assertEqual(failed["articles"][0]["id"], "article-1")
-        self.service.update_feed_source_cache(old, [failed])
-
-        xml = b"""<rss><channel><item><title>A book</title><link>https://example.com/book</link>
-            <pubDate>2026-08-03T00:00:00Z</pubDate>
-            <description><![CDATA[<ul><li>First item</li><li>Second item</li></ul>]]></description>
-            </item></channel></rss>"""
-        response = SafeHttpResponse(200, Message(), xml, "https://example.com/feed.xml")
-        response.headers["ETag"] = '"new"'
-        retry = self.service.read_feed_source_cache()
-        with mock.patch.object(self.service.http, "get", return_value=response) as get:
-            fresh = self.service.fetch_source(source_fixture(), retry["example"])
-        self.assertNotIn("If-None-Match", get.call_args.kwargs["headers"])
-        self.assertNotIn("If-Modified-Since", get.call_args.kwargs["headers"])
-        self.assertEqual(fresh["articles"][0]["summary"], "First item\nSecond item")
-        self.service.update_feed_source_cache(retry, [fresh])
-        self.assertEqual(self.service.read_feed_source_cache()["example"]["etag"], '"new"')
 
     def test_304_reuses_cached_articles_and_sends_validators(self):
         headers = Message()

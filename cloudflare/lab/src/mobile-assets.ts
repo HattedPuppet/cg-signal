@@ -5,8 +5,6 @@ import view from "../../../static/mobile-view.mjs?raw";
 import pins from "../../../static/pins.mjs?raw";
 import list from "../../../mobile/site/feed-list.mjs?raw";
 import language from "../../../static/language.mjs?raw";
-import brief from "../../../static/daily-brief.mjs?raw";
-import briefStyles from "../../../static/daily-brief.css?raw";
 import domain from "../../../static/domain.mjs?raw";
 import icon from "../../../static/icon.svg?raw";
 import icon180 from "../../../static/icon-180.png?inline";
@@ -103,7 +101,6 @@ const js = "text/javascript; charset=utf-8";
 const textAssets = new Map<string, [string, string]>([
   ["/", ["text/html; charset=utf-8", shell]], ["/styles.css", ["text/css; charset=utf-8", mobileCss + privateCss + bookmarkToastCss]],
   ["/language.mjs", [js, language]],
-  ["/daily-brief.mjs", [js, brief]], ["/daily-brief.css", ["text/css; charset=utf-8", briefStyles]],
   ["/app.js", [js, app]], ["/mobile-view.mjs", [js, view]], ["/feed-list.mjs", [js, list]], ["/pins.mjs", [js, pins]], ["/domain.mjs", [js, domain]],
   ["/manifest.json", ["application/manifest+json; charset=utf-8", manifest()]], ["/icon.svg", ["image/svg+xml", icon]],
 ]);

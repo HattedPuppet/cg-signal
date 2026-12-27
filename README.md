@@ -120,23 +120,9 @@ The **日本語 / English** button switches the interface and remembers your
 choice in this browser. The initial setting follows the browser language.
 Article titles and excerpts stay in the publisher's language.
 
-On phones, use the navigation at the bottom. At 1,000
-pixels and wider, navigation and a preview of the last 24 hours sit beside
-the feed. The separate local desktop dashboard keeps its own saved articles
-in SQLite.
-
-**今日の要点 / Daily brief** opens on the last 24 hours in both readers.
-**Today** and **Yesterday** use Japan time. Check the mix of technical,
-industry and business stories across the selected period. When two articles
-address the same production decision, a short comparison links to both.
-Up to three individual notes highlight practical constraints, measurements
-and industry consequences beyond the titles. Tap a note to open the original.
-If the feed supplies only headlines, the reader shows those separately.
-The public release labels generated comparisons and notes. Each one requires
-supporting text from each linked publisher. Check the originals before
-relying on an interpretation. The brief respects hidden sources,
-ignores temporary search and category filters, and works with a cached feed.
-Opening it never calls an AI service. Check the feed timestamp for delays.
+On phones, **Latest** and **Pinned** stay at the bottom. At 1,000 pixels
+and wider, these controls and pin tools sit beside the feed. The separate
+local desktop dashboard keeps its own saved articles in SQLite.
 
 The mobile edition opens to **Latest Signal**, sorted newest first. Tap **Tech**
 or **Industry** in the sticky header to switch directly between technical
@@ -236,9 +222,7 @@ batch can cover harder stories up to seven days old. No extra request starts
 for older items. Duplicate checks can use one separate request. A failed or
 uncertain decision leaves the local classification in place.
 
-If classification has an unused request, the publisher can use it for
-reading notes at most once per eight hours while the cache is available.
-Classification, duplicate checks and notes share the same conservative
+Classification and duplicate checks share the same conservative
 estimate of 8,000 neurons per UTC day in
 `.mobile-cache/ai-usage.json`. It reserves the full output limit and estimates
 input tokens from UTF-8 length before each attempt. This is a local safeguard.

@@ -9,7 +9,6 @@
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="manifest" href="./manifest.json" />
     <link rel="stylesheet" href="./styles.css?v=20261227-v40" />
-    <link rel="stylesheet" href="./daily-brief.css?v=20261227-v40" />
     <title>CG Signal Mobile</title>
     <script src="./app.js?v=20261227-v40" type="module"></script>
   </head>
@@ -169,20 +168,12 @@
         <div class="rail-nav">
           <nav class="bottom-nav" aria-label="Reader views">
             <button class="is-active" type="button" data-view="latest"><span aria-hidden="true">⌁</span><small>Latest</small></button>
-            <button type="button" data-open-brief aria-haspopup="dialog" disabled><span aria-hidden="true">☷</span><small>Daily brief</small></button>
             <button type="button" data-view="pinned"><span aria-hidden="true">★</span><small>Pinned</small><strong id="pinned-total">0</strong></button>
           </nav>
           <button id="scroll-top-button" class="scroll-top-button" type="button" aria-label="Jump to first article">
             <span aria-hidden="true">↑</span><small>Top</small>
           </button>
         </div>
-        <section class="brief-panel" aria-label="Daily highlights">
-          <p class="eyebrow"><span></span>Last 24 hours</p>
-          <h2>At a glance</h2>
-          <div id="brief-preview"></div>
-          <button type="button" data-open-brief aria-haspopup="dialog" disabled>Read daily brief <span aria-hidden="true">→</span></button>
-        </section>
-
         <section class="mobile-boundary" aria-label="Mobile edition privacy">
           <span aria-hidden="true">◎</span>
           <div>

@@ -151,29 +151,6 @@ def strip_markup(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-LIST_CONTINUATION = re.compile(
-    r"^(?:※|ただし|但し|例外|(?:if|when|unless|except|for|provided that|but|subject to)\b)"
-    r"|に限|のみ|限定|除く|条件|別途|有料|有償|加入|契約|会員|必要|要登録|ライセンス"
-    r"|\b(?:only|limited to|conditional on|paid|requires?|required|subscriptions?|subscribers?|"
-    r"membership|licen[cs]es?|restricted|fees?)\b",
-    re.I,
-)
-
-
-def summary_text(value: str) -> str:
-    """Preserve item boundaries only when the whole description is a flat HTML list."""
-    block = re.fullmatch(r"\s*<(ul|ol)\b[^>]*>\s*<li\b[^>]*>(.*?)</li>\s*</\1>\s*", value, re.I | re.S)
-    if block:
-        items = re.split(r"</li>\s*<li\b[^>]*>", block[2], flags=re.I)
-        if not any(re.search(r"</?(?:ul|ol|li|script|style)\b", item, re.I) for item in items):
-            points = list(filter(None, map(strip_markup, items)))
-            # A list can also continue the preceding clause. Do not give
-            # a condition or exception its own extraction boundary.
-            if not any(LIST_CONTINUATION.search(point.lstrip("（([【「『 *・")) for point in points[1:]):
-                return "\n".join(points)
-    return strip_markup(value)
-
-
 DATE_FIELD_NAMES = ("pubdate", "published", "updated", "date", "created")
 
 
@@ -375,20 +352,10 @@ class FeedService:
     def read_feed_source_cache(self) -> dict[str, dict[str, Any]]:
         try:
             payload = json.loads(self.paths.feed_source_cache_file.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or not isinstance(payload.get("sources"), dict):
+            if not isinstance(payload, dict) or payload.get("schema_version") != SOURCE_CACHE_SCHEMA_VERSION:
                 return {}
-            sources = payload["sources"]
-            if payload.get("schema_version") == SOURCE_CACHE_SCHEMA_VERSION:
-                return sources
-            if payload.get("schema_version") == 2 and SOURCE_CACHE_SCHEMA_VERSION == 3:
-                # v2 joined list items. Fetch the XML once to recover the
-                # boundaries, retaining the previous articles on failure.
-                for entry in sources.values():
-                    if isinstance(entry, dict):
-                        entry.pop("etag", None)
-                        entry.pop("last_modified", None)
-                return sources
-            return {}
+            sources = payload.get("sources", {})
+            return sources if isinstance(sources, dict) else {}
         except (FileNotFoundError, json.JSONDecodeError, OSError):
             return {}
 
@@ -714,7 +681,7 @@ class FeedService:
                     diagnostics["non_news"] += 1
                     continue
                 raw_summary = preferred_child_text(item, ("encoded", "content", "description", "summary"))
-                summary = summary_text(raw_summary)
+                summary = strip_markup(raw_summary)
                 thumbnail_candidate = first_image(item, raw_summary)
                 article_id = _article_id(source["id"], url)
                 articles.append(

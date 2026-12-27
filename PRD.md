@@ -226,11 +226,8 @@ And is actively interested in:
   search.
 - Offer Japanese and English interface controls in the public reader and
   desktop dashboard. Preserve the original publisher text.
-- Show the mix of technical and industry coverage in a skimmable Daily brief.
-  Link both sides of a supported comparison and up to three useful details
-  beyond the headlines. Label AI output and excerpts, respect hidden sources and
-  include the feed timestamp, a rolling 24-hour view and Japan calendar days.
-  Show a side preview on wide public screens and keep bottom navigation on phones.
+- Keep Latest and Pinned at the bottom on phones. On wide screens, place
+  the same navigation and pin tools beside the article list.
 - Keep mobile stories in one flat newest-first chronology without a separate
   recency board. Default to compact cards while retaining an existing layout
   preference. Render 40 stories initially, then load more near the list end or

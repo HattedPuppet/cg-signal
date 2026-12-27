@@ -14,7 +14,6 @@ import {
 } from "./domain.mjs?v=20261227-v40";
 import { selectMobileView } from "./mobile-view.mjs?v=20261227-v40";
 import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v40";
-import { installDailyBrief } from "./daily-brief.mjs?v=20261227-v40";
 import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v40";
 import { FeedList } from "./feed-list.mjs?v=20261227-v40";
 
@@ -143,10 +142,6 @@ const elements = {
   moreStories: document.querySelector("#more-stories"),
   newStories: document.querySelector("#new-stories"),
 };
-
-const brief = installDailyBrief(() => ({
-  payload: state.pendingPayload || state.payload, muted: state.disabledSources,
-}), { preview: document.querySelector("#brief-preview") });
 
 let sourceManagerReturnFocus = null;
 let filterPointerStartY = null;
@@ -666,7 +661,6 @@ function render(options = {}) {
     || !displaySources().some(source => source.id === state.source))) state.source = "All";
   // D1 includes older rows only while saved. Pins must use the latest response
   // even when Latest is holding its reading position until the banner is clicked.
-  brief.refresh();
   const view = selectMobileView(displayRows(), state, { privateSnapshot: privateCatalogMode });
   if (privateD1Mode && state.pendingPayload && state.view !== "pinned") {
     view.pinnedCount = selectMobileView(displayRows("pinned"), state, { privateSnapshot: true }).pinnedCount;
@@ -873,7 +867,7 @@ function receiveFeed(payload, bookmarkRevision) {
     storeFeed(payload);
     // Stage stories, not cross-device changes to the displayed pin controls.
     if (syncPins) render();
-    else { brief.refresh(); renderNewStoriesBanner(); }
+    else renderNewStoriesBanner();
   } else {
     state.pendingPayload = null;
     applyFeed(payload, { store: true });
@@ -1039,7 +1033,6 @@ function clearPrivateView({ signIn = false } = {}) {
   showBookmarkToast("");
   state.payload = null;
   state.pendingPayload = null;
-  brief.refresh();
   state.articles = [];
   state.pinned.clear();
   snapshotSaved.clear();
@@ -1404,7 +1397,6 @@ document.addEventListener("visibilitychange", () => {
 window.setInterval(() => {
   if (document.visibilityState !== "visible" || feedLoadPromise) return;
   const position = feedList.capturePosition();
-  brief.refresh();
   updateConnection(navigator.onLine, state.feedCached);
   renderFeedNotice({ offline: state.feedCached });
   // The 24-hour cutoff advances even offline or while new stories are staged.
@@ -1414,7 +1406,7 @@ window.setInterval(() => {
 }, 60 * 1000);
 
 document.addEventListener("keydown", (event) => {
-  if (brief.dialog.open || event.key !== "Escape") return;
+  if (event.key !== "Escape") return;
   if (!elements.sourceManagerPanel.hidden) closeSourceManager();
   else if (!elements.filterContent.inert) {
     setFilterDrawerExpanded(false);

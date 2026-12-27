@@ -589,8 +589,7 @@ def build_site(
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SITE_DIR, output)
-    for module in ("domain.mjs", "mobile-view.mjs", "daily-brief.mjs", "daily-brief.css", "language.mjs",
-                   "pins.mjs", "pin-sync.mjs"):
+    for module in ("domain.mjs", "mobile-view.mjs", "language.mjs", "pins.mjs", "pin-sync.mjs"):
         shutil.copy2(PROJECT_ROOT / "static" / module, output / module)
     for icon_name in ("favicon.ico", "icon-180.png", "icon-192.png", "icon-512.png"):
         shutil.copy2(PROJECT_ROOT / "static" / icon_name, output / icon_name)
