@@ -64,7 +64,7 @@ function python(statements) {
 
 async function createRuntime(extraBindings = {}, staticAssets, upstream) {
   const candidate = new Miniflare(convertV4MiniflareOptions({
-    modules: true, scriptPath: join(directory, "catalog.mjs"), compatibilityDate: "2026-11-28",
+    modules: true, modulesRoot: directory, scriptPath: join(directory, "catalog.mjs"), compatibilityDate: "2026-11-28",
     bindings: { ...env, ...extraBindings }, d1Databases: { CATALOG_DB: "synthetic-catalog" },
     ...(staticAssets ? { assets: { directory: staticAssets, binding: "MOBILE_SNAPSHOT", run_worker_first: true,
       routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true },

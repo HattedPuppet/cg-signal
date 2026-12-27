@@ -27,7 +27,7 @@ before(async () => {
   } });
   bundle = await import(pathToFileURL(join(directory, "sync.mjs")).href);
   runtime = new Miniflare(convertV4MiniflareOptions({
-    modules: true, scriptPath: join(directory, "sync.mjs"), compatibilityDate: "2026-11-28",
+    modules: true, modulesRoot: directory, scriptPath: join(directory, "sync.mjs"), compatibilityDate: "2026-11-28",
     durableObjects: { PIN_STORE: { className: "PinStore", useSQLite: true } },
     ratelimits: { PIN_LIMIT: { namespace_id: "81227", simple: { limit: 500, period: 60 } } },
     outboundService() { throw new Error("Unexpected external request"); },
