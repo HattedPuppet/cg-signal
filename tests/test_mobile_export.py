@@ -702,7 +702,7 @@ class MobileExportTests(unittest.TestCase):
         revision = re.search(r'app\.js\?v=(\d+-v(\d+))"', html)
         self.assertIsNotNone(revision)
         version, sequence = revision.groups()
-        self.assertGreaterEqual(int(sequence), 40)
+        self.assertGreaterEqual(int(sequence), 41)
         self.assertNotIn("daily-brief", html + javascript + worker)
         self.assertIn(f"styles.css?v={version}", html)
         self.assertIn(f'register("./sw.js?v={version}")', javascript)
@@ -842,6 +842,26 @@ class MobileExportTests(unittest.TestCase):
         self.assertIn('day: "Last 24 hours"', javascript)
         self.assertNotIn("Last 3 days", javascript)
         self.assertNotIn(".recency-section", styles)
+
+    def test_public_reader_policies_cover_both_publications(self):
+        html = (MODULE_PATH.parent / "site" / "index.html").read_text(encoding="utf-8")
+        policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)"', html)
+        self.assertIsNotNone(policy)
+        self.assertLess(policy.start(), html.index("<link"))
+        self.assertIn('<meta name="referrer" content="no-referrer"', html)
+        public = MODULE_PATH.parents[1] / "cloudflare" / "public"
+        headers = (public / "_headers").read_text(encoding="utf-8")
+        csp = re.search(r"Content-Security-Policy: (.+)", headers).group(1)
+        self.assertEqual(policy.group(1), csp.replace("frame-ancestors 'none'; ", ""))
+        for rule in ("default-src 'none'", "base-uri 'none'", "frame-ancestors 'none'",
+                     "form-action 'none'", "script-src 'self'", "style-src 'self'", "worker-src 'self'"):
+            self.assertIn(rule, csp.split("; "))
+        self.assertNotRegex(csp, r"unsafe-|\*|data:|blob:")
+        self.assertIn("https://cg-signal-pin-sync.hattedpuppet.workers.dev/v1/", csp)
+        self.assertEqual((public / "_redirects").read_text(encoding="utf-8").splitlines(), [
+            "/feed.json https://hattedpuppet.github.io/cg-signal/feed.json 302",
+            "/thumbnails/* https://hattedpuppet.github.io/cg-signal/thumbnails/:splat 302",
+        ])
 
     def test_mobile_bottom_navigation_uses_latest_and_pinned(self):
         html = (MODULE_PATH.parent / "site" / "index.html").read_text(encoding="utf-8")

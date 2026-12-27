@@ -12,6 +12,9 @@ import icon192 from "../../../static/icon-192.png?inline";
 import icon512 from "../../../static/icon-512.png?inline";
 
 const mobileShell = mobileHtml
+  // This signed-in reader sends its own headers, including any snapshot image hosts.
+  .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, "")
+  .replace('<meta name="referrer" content="no-referrer" />', "")
   .replace('<meta charset="utf-8" />', '<meta charset="utf-8" /><meta name="cg-signal-private" content="1" />')
   .replace(/<meta name="description"[^>]+>/, '<meta name="description" content="Your signed-in creative-tech catalog." />')
   .replace('<title>CG Signal Mobile</title>', '<title>CG Signal — Private Catalog</title>')

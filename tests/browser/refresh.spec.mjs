@@ -7,6 +7,12 @@ import { once } from "node:events";
 // responses, with the public reader redirecting to a second origin like Pages.
 test("public reader revalidates redirected feeds through its service worker", async ({ page, context }) => {
   const checks = [];
+  const violations = [];
+  await page.exposeFunction("recordPolicyViolation", name => violations.push(name));
+  await page.addInitScript(() => {
+    addEventListener("securitypolicyviolation", event => window.recordPolicyViolation(event.effectiveDirective));
+  });
+  const publicHeaders = readFileSync(new URL("../../cloudflare/public/_headers", import.meta.url), "utf8");
   let version = 1;
   const release = createServer((req, res) => {
     const etag = `"release-${version}"`;
@@ -23,7 +29,7 @@ test("public reader revalidates redirected feeds through its service worker", as
       articles: [{
         id: "test", source_id: "fixture", source: "Fixture", title: `Release ${version}`,
         published_at: now, url: "https://example.test/story", summary: "News",
-        lane: "Tech & Development", software_group: "Blender",
+        lane: "Tech & Development", software_group: "Blender", accent: "#123456",
       }],
     }));
   });
@@ -42,9 +48,12 @@ test("public reader revalidates redirected feeds through its service worker", as
     }
     const file = path === "/" ? "/index.html" : path;
     if (!files.has(file)) return res.writeHead(404).end();
-    const type = { html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css" };
+    const type = { html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css", png: "image/png", json: "application/json" };
     res.setHeader("Content-Type", type[file.split(".").pop()] || "application/octet-stream");
-    res.end(files.get(file));
+    // The release origin is the only substitution in both enforced policies.
+    const local = text => text.replaceAll("https://hattedpuppet.github.io/cg-signal", `http://127.0.0.1:${release.address().port}`);
+    for (const [, name, value] of local(publicHeaders).matchAll(/^ +([\w-]+): (.+)$/gm)) res.setHeader(name, value);
+    res.end(file === "/index.html" ? local(files.get(file).toString()) : files.get(file));
   });
   try {
     await once(release.listen(0, "127.0.0.1"), "listening");
@@ -56,9 +65,15 @@ test("public reader revalidates redirected feeds through its service worker", as
         await cache.put("./?lang=ja", new Response("other app", { headers: { "Content-Type": "text/html" } }));
       });
     });
-    await page.goto(`http://127.0.0.1:${reader.address().port}/`);
+    const response = await page.goto(`http://127.0.0.1:${reader.address().port}/`);
+    expect(response.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(response.headers()["x-frame-options"]).toBe("DENY");
+    expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers()["referrer-policy"]).toBe("no-referrer");
     await page.evaluate(() => window.otherCache);
     await expect(page.locator("#story-list")).toContainText("Release 1");
+    expect(await page.locator(".story-card").first().evaluate(card =>
+      getComputedStyle(card).getPropertyValue("--story-accent").trim())).toBe("#123456");
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const refresh = page.locator("#refresh-feed");
     await refresh.click();
@@ -94,6 +109,7 @@ test("public reader revalidates redirected feeds through its service worker", as
     await page.reload();
     await expect(page.locator("#update-status")).toContainText("Offline copy");
     await expect(page.locator("#story-list")).toContainText("Release 2");
+    expect(violations).toEqual([]);
   } finally {
     reader.close();
     release.close();
