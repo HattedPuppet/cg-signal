@@ -1,0 +1,2 @@
+/feed.json https://hattedpuppet.github.io/cg-signal/feed.json 302
+/thumbnails/* https://hattedpuppet.github.io/cg-signal/thumbnails/:splat 302

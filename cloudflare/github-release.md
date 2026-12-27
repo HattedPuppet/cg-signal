@@ -27,12 +27,17 @@ cf="$PWD/cloudflare/lab/node_modules/.bin/cf"
 work=$(mktemp -d) && out="$work/cg-signal-public" && mkdir -p "$out/site" || exit 1
 cp mobile/site/{app.js,index.html,feed-list.mjs,pairing.mjs,manifest.json,styles.css,sw.js} \
    static/{domain.mjs,mobile-view.mjs,language.mjs,pins.mjs,pin-sync.mjs,favicon.ico,icon-180.png,icon-192.png,icon-512.png} "$out/site/" || exit 1
-printf '%s\n' '/feed.json https://hattedpuppet.github.io/cg-signal/feed.json 302' \
-  '/thumbnails/* https://hattedpuppet.github.io/cg-signal/thumbnails/:splat 302' > "$out/site/_redirects"
+cp cloudflare/public/{_headers,_redirects} "$out/site/" || exit 1
 (cd "$out" && "$cf" deploy site --dry-run && grep '"name":"cg-signal-public"' .cloudflare/output/v1/workers/default/worker.config.json)
 # After inspection:
 (cd "$out" && "$cf" deploy site)
 ```
+
+Check both `/` and `/?lang=ja` for the enforced Content Security Policy,
+`frame-ancestors 'none'`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`.
+Verify feed and thumbnail redirects and an offline reload with an existing pin.
+The document also applies a CSP on GitHub Pages, where a meta element cannot
+enforce framing restrictions. Use the dedicated Cloudflare address for pairing.
 
 ## Deployment on December 9, 2026
 

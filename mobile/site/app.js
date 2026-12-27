@@ -11,11 +11,11 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v40";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v40";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v40";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v40";
-import { FeedList } from "./feed-list.mjs?v=20261227-v40";
+} from "./domain.mjs?v=20261227-v41";
+import { selectMobileView } from "./mobile-view.mjs?v=20261227-v41";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v41";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v41";
+import { FeedList } from "./feed-list.mjs?v=20261227-v41";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -480,16 +480,26 @@ function syncControlValues() {
   });
 }
 
+// Only a single hex color can reach the style API. Keep markup free of inline styles.
+function setAccent(node, property, color) {
+  node.style.setProperty(property, /^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(color) ? color : "#7fa9ff");
+}
+
 function renderCategories(counts, allCount) {
   const categories = SOFTWARE_GROUP_ORDER.filter((category) => counts.has(category) || category === state.category);
   const markup = ["All", ...categories].map((category) => {
     const active = category === state.category;
     const label = t(category === "All" ? "All categories" : category);
     const count = category === "All" ? allCount : (counts.get(category) || 0);
-    const color = category === "All" ? "#d7ff57" : (SOFTWARE_GROUP_COLORS[category] || "#7fa9ff");
-    return `<button class="category-button" type="button" data-category="${escapeHtml(category)}" aria-pressed="${active}" style="--category-accent:${escapeHtml(color)}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`;
+    return `<button class="category-button" type="button" data-category="${escapeHtml(category)}" aria-pressed="${active}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`;
   }).join("");
-  elements.categoryLists.forEach((list) => { list.innerHTML = markup; });
+  for (const list of elements.categoryLists) {
+    list.innerHTML = markup;
+    for (const button of list.children) {
+      const category = button.dataset.category;
+      setAccent(button, "--category-accent", category === "All" ? "#d7ff57" : SOFTWARE_GROUP_COLORS[category]);
+    }
+  }
 }
 
 function displaySources() {
@@ -526,8 +536,9 @@ function renderSourceButtons(counts, allCount) {
   elements.sourceButtonList.innerHTML = sources.map((source) => {
     const active = source.id === state.source;
     const countLabel = storyCount(source.count);
-    return `<button class="source-button${source.id === "All" ? " is-all" : ""}${active ? " is-active" : ""}" type="button" data-source-option="${escapeHtml(source.id)}" aria-pressed="${active}" aria-label="${escapeHtml(`${source.name}, ${countLabel}`)}" style="--source-accent:${escapeHtml(source.accent || "#7fa9ff")}"><span>${escapeHtml(source.name)}</span><strong>${source.count}</strong></button>`;
+    return `<button class="source-button${source.id === "All" ? " is-all" : ""}${active ? " is-active" : ""}" type="button" data-source-option="${escapeHtml(source.id)}" aria-pressed="${active}" aria-label="${escapeHtml(`${source.name}, ${countLabel}`)}"><span>${escapeHtml(source.name)}</span><strong>${source.count}</strong></button>`;
   }).join("");
+  sources.forEach((source, i) => setAccent(elements.sourceButtonList.children[i], "--source-accent", source.accent));
 }
 
 function renderSourceManager() {
@@ -544,8 +555,9 @@ function renderSourceManager() {
     const countLabel = source.localOnly ? t("Saved links only")
       : `${storyCount(count)} · ${checked}${unavailable ? t(" · source unavailable", "・取得不可") : ""}`;
     const action = t(enabled ? "Disable" : "Enable");
-    return `<button class="source-manager-item${enabled ? " is-enabled" : ""}" type="button" data-toggle-source="${escapeHtml(source.id)}" aria-pressed="${enabled}" aria-label="${escapeHtml(`${action} ${source.name}, ${countLabel}`)}" style="--source-accent:${escapeHtml(source.accent || "#7fa9ff")}"><span class="source-manager-label"><i aria-hidden="true"></i><span><strong>${escapeHtml(source.name)}</strong><small>${escapeHtml(countLabel)}</small></span></span><span class="source-switch" aria-hidden="true"><i></i></span></button>`;
+    return `<button class="source-manager-item${enabled ? " is-enabled" : ""}" type="button" data-toggle-source="${escapeHtml(source.id)}" aria-pressed="${enabled}" aria-label="${escapeHtml(`${action} ${source.name}, ${countLabel}`)}"><span class="source-manager-label"><i aria-hidden="true"></i><span><strong>${escapeHtml(source.name)}</strong><small>${escapeHtml(countLabel)}</small></span></span><span class="source-switch" aria-hidden="true"><i></i></span></button>`;
   }).join("");
+  sources.forEach((source, i) => setAccent(elements.sourceManagerList.children[i], "--source-accent", source.accent));
 }
 
 function trimSummary(value) {
@@ -567,7 +579,7 @@ function storyMarkup(article) {
   const related = relatedLinks.length ? `<details class="story-related"><summary>${t("Related coverage")} (${relatedLinks.length})</summary><ul>${relatedLinks.map(item =>
     `<li><a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a> <span>· ${escapeHtml(item.source)}</span></li>`).join("")}</ul></details>` : "";
   return `
-    <article class="story-card" style="--story-accent:${escapeHtml(article.accent || SOFTWARE_GROUP_COLORS[category] || "#7fa9ff")}">
+    <article class="story-card">
       <div class="story-image${image ? "" : " no-image"}">
         ${image}
         <span>${escapeHtml(t(category))}</span>
@@ -588,6 +600,7 @@ function storyMarkup(article) {
 }
 
 function updateStoryCard(card, article) {
+  setAccent(card, "--story-accent", article.accent || SOFTWARE_GROUP_COLORS[primaryCategory(article)]);
   const pinned = state.pinned.has(article.id);
   const button = card.querySelector("[data-pin-id]");
   button.classList.toggle("is-pinned", pinned);
@@ -1466,7 +1479,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v40").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v41").catch(() => {}));
 }
 
 installLanguage(() => {
@@ -1482,7 +1495,7 @@ loadFeed();
 // The private catalog retains its own authenticated storage. Neither it
 // nor an unpaired public reader contacts the optional sync service.
 if (!privateCatalogMode) {
-  import("./pairing.mjs?v=20261227-v40").then(({ installPairing }) => {
+  import("./pairing.mjs?v=20261227-v41").then(({ installPairing }) => {
     pinSync = installPairing({
       readPins(linked) {
         if (linked && localStorage.getItem(storageKeys.pinned) === null) return null;
