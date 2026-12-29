@@ -1,4 +1,4 @@
-import { language, t } from "./language.mjs?v=20261227-v42";
+import { language, t } from "./language.mjs?v=20261230-v43";
 
 /** Own the feed's rendered cards, incremental range, and viewport anchor. */
 export class FeedList {
@@ -67,8 +67,22 @@ export class FeedList {
     }
     for (const skeleton of this.list.querySelectorAll(".skeleton")) skeleton.remove();
 
-    let cursor = this.list.firstElementChild;
-    for (const article of visible) {
+    this.mount(visible, this.list.firstElementChild);
+    const anchor = this.cards.get(position?.id)?.node;
+    if (anchor && this.limit < articles.length) {
+      const requestedScroll = scrollY + anchor.getBoundingClientRect().top - position.top;
+      const maximumScroll = document.documentElement.scrollHeight - innerHeight;
+      // Ensure enough cards below the saved anchor to restore its full offset.
+      if (requestedScroll > maximumScroll + 1) {
+        this.limit = Math.min(articles.length, this.limit + 40);
+        return this.render(articles, { context, position });
+      }
+    }
+    this.restorePosition(position);
+  }
+
+  mount(rows, cursor) {
+    for (const article of rows) {
       const signature = language + JSON.stringify(article);
       let card = this.cards.get(article.id);
       if (!card || card.signature !== signature) {
@@ -88,23 +102,12 @@ export class FeedList {
       cursor = card.node.nextElementSibling;
     }
 
-    const remaining = articles.length - visible.length;
+    const total = this.articles.length;
+    const shown = Math.min(this.limit, total);
+    const remaining = total - shown;
     this.moreButton.hidden = remaining <= 0;
-    this.moreButton.textContent = t(`Show ${Math.min(40, remaining)} more stories · ${visible.length} of ${articles.length}`,
-      `さらに${Math.min(40, remaining)}件を表示（全${articles.length}件中${visible.length}件）`);
-    const anchor = this.cards.get(position?.id)?.node;
-    if (anchor && this.limit < articles.length) {
-      const requestedScroll = scrollY + anchor.getBoundingClientRect().top - position.top;
-      const maximumScroll = document.documentElement.scrollHeight - innerHeight;
-      if (requestedScroll > maximumScroll + 1) {
-        // The anchor must have enough content below it to reach its saved
-        // offset. Expand before restoring/saving, retaining the original target
-        // rather than the position the browser clamps to in a shorter list.
-        this.limit = Math.min(articles.length, this.limit + 40);
-        return this.render(articles, { context, position });
-      }
-    }
-    this.restorePosition(position);
+    this.moreButton.textContent = t(`Show ${Math.min(40, remaining)} more stories · ${shown} of ${total}`,
+      `さらに${Math.min(40, remaining)}件を表示（全${total}件中${shown}件）`);
   }
 
   resetRange() {
@@ -113,9 +116,11 @@ export class FeedList {
 
   loadMore({ focusNew = false } = {}) {
     if (this.limit >= this.articles.length) return;
-    const firstNewArticle = this.articles[this.limit];
+    // Only the range changed. Filters, pins, language and refreshed rows go
+    // through render() and reconcile the entire mounted range instead.
+    const start = this.limit;
     this.limit += 40;
-    this.render(this.articles);
-    if (focusNew) this.cards.get(firstNewArticle.id)?.node.querySelector("h3 a").focus();
+    this.mount(this.articles.slice(start, this.limit), null);
+    if (focusNew) this.cards.get(this.articles[start].id)?.node.querySelector("h3 a").focus();
   }
 }

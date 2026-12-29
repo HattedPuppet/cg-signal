@@ -3,6 +3,7 @@ import css from "../../../static/styles.css?raw";
 import app from "../../../static/app.js?raw";
 import adapter from "../../../static/cloud-dashboard.mjs?raw";
 import language from "../../../static/language.mjs?raw";
+import controls from "../../../static/reader-controls.mjs?raw";
 import domain from "../../../static/domain.mjs?raw";
 import { bookmarkToastCss, bookmarkToastMarkup, privateAssetResponse } from "./mobile-assets.ts";
 
@@ -46,6 +47,7 @@ const assets = new Map<string, [string, string]>([
   ["/desktop/", ["text/html; charset=utf-8", shell]],
   ["/desktop/styles.css", ["text/css; charset=utf-8", styles]],
   ["/desktop/language.mjs", [js, language]],
+  ["/desktop/reader-controls.mjs", [js, controls]],
   ["/desktop/app.js", [js, app]],
   ["/desktop/cloud-dashboard.mjs", [js, adapter]],
   ["/desktop/domain.mjs", [js, domain]],

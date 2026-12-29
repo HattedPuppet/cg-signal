@@ -1,6 +1,6 @@
 import {
   SyncError, base64url, decodeSnapshot, keys, open, random, rawKey, seal, send, versionOf,
-} from "./pin-sync.mjs?v=20261227-v42";
+} from "./pin-sync.mjs?v=20261230-v43";
 
 const utf8 = new TextEncoder();
 const json = value => utf8.encode(JSON.stringify(value));

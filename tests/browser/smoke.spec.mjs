@@ -336,6 +336,165 @@ test("desktop state save failure keeps latest state for accessible retry", async
   await expectCleanBrowser(guards);
 });
 
+test("stale desktop tabs preserve independent saves, removals and mutes", async ({ page, context }) => {
+  const guards = await installBrowserGuards(page);
+  const other = await context.newPage();
+  const unreal = '[data-save-id="smoke-unreal-article"]';
+  const blender = '[data-save-id="smoke-blender-article"]';
+  await page.goto(fixtureUrls.desktop_url + "?library_size=0");
+  await other.goto(fixtureUrls.desktop_url);
+  for (const tab of [page, other]) await expect(tab.locator(unreal)).toBeEnabled();
+  async function save(tab, selector) {
+    await tab.locator(selector).click();
+    await expect(tab.locator("#user-state-status")).toBeHidden();
+  }
+  await save(page, unreal);
+  await save(other, blender);
+  await expect(other.locator(unreal)).toHaveAttribute("aria-pressed", "true");
+  await save(page, unreal);
+  await expect(page.locator(blender)).toHaveAttribute("aria-pressed", "true");
+  await other.locator('[data-id="smoke-unreal-article"] .source-menu summary').click();
+  await other.locator('[data-id="smoke-unreal-article"] [data-source-action="mute"]').click();
+  await expect(other.locator("#user-state-status")).toBeHidden();
+  expect(await readDesktopState(page)).toMatchObject({
+    saved: ["smoke-blender-article"], muted_sources: ["smoke-unreal-source"],
+  });
+  await expectCleanBrowser(guards);
+});
+
+test("desktop refuses an addition at capacity without dropping the first save", async ({ page }) => {
+  await page.goto(fixtureUrls.desktop_url + "?library_size=5000");
+  const save = page.locator('[data-save-id="smoke-unreal-article"]');
+  await save.click();
+  await expect(page.locator("#user-state-status")).toContainText("limit");
+  await expect(save).toHaveAttribute("aria-pressed", "false");
+  const stored = await readDesktopState(page);
+  expect(stored.saved).toHaveLength(5000);
+  expect(stored.saved).toContain("library-0");
+  await expect(page.locator('[data-view="saved"]')).toBeEnabled();
+});
+
+test("unsaving before the last library page does not skip a story", async ({ page }) => {
+  await page.goto(fixtureUrls.desktop_url + "?library_size=61");
+  await page.locator('[data-view="saved"]').click();
+  const cards = page.locator("#story-grid .story-card");
+  await expect(cards).toHaveCount(60);
+  await page.locator('[data-save-id="library-0"]').click();
+  await expect(page.locator("#user-state-status")).toBeHidden();
+  await page.locator("[data-load-more-history]").click();
+  await expect(cards).toHaveCount(60);
+  await expect(page.locator('[data-id="library-60"]')).toHaveCount(1);
+  await expect(page.locator("#visible-count")).toContainText("60");
+  await expect(page.locator("[data-load-more-history]")).toHaveCount(0);
+  await page.locator("#sidebar-toggle").click();
+  await page.locator('[data-view="history"]').click();
+  await expect(page.locator("[data-load-more-history]")).toBeEnabled();
+  const first = await cards.first().elementHandle();
+  await page.route("**/api/history?*", route => route.abort(), { times: 1 });
+  await page.locator("[data-load-more-history]").click();
+  await expect(page.locator("#notice")).toContainText("could not be searched");
+  await expect(page.locator("[data-load-more-history]")).toBeEnabled();
+  await expect(cards).toHaveCount(60);
+  expect(await first.evaluate(card => card.isConnected)).toBe(true);
+  await page.locator("[data-load-more-history]").click();
+  await expect(cards).toHaveCount(63);
+  expect(await first.evaluate(card => card.isConnected)).toBe(true);
+});
+
+test("library paging reconciles a removal from a different tab", async ({ page, context }) => {
+  await page.goto(fixtureUrls.desktop_url + "?library_size=61");
+  const other = await context.newPage();
+  await other.goto(fixtureUrls.desktop_url);
+  for (const tab of [page, other]) {
+    await tab.locator('[data-view="saved"]').click();
+    await expect(tab.locator("[data-load-more-history]")).toBeEnabled();
+  }
+  await other.locator('[data-save-id="library-0"]').click();
+  await expect(other.locator("#user-state-status")).toBeHidden();
+  await page.locator("[data-load-more-history]").click();
+  await expect(page.locator('[data-id="library-60"]')).toHaveCount(1);
+  await expect(page.locator('[data-id="library-0"]')).toHaveCount(0);
+  await expect(page.locator("#story-grid .story-card")).toHaveCount(60);
+  await expect(page.locator("#saved-count")).toHaveText("60");
+  await expect(page.locator("[data-load-more-history]")).toHaveCount(0);
+});
+
+for (const failure of ["read", "write"]) {
+  test("desktop preferences survive storage " + failure + " errors", async ({ page }) => {
+    const guards = await installBrowserGuards(page);
+    await page.addInitScript(mode => {
+      if (mode === "read") {
+        Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Denied", "SecurityError"); } });
+      } else {
+        Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+      }
+    }, failure);
+    await page.goto(fixtureUrls.desktop_url + "?library_size=0");
+    await expect(page.locator("#story-grid .story-card")).toHaveCount(2);
+    await page.locator('[data-software="Blender"]').click();
+    await expect(page.locator("#story-grid .story-card")).toHaveCount(1);
+    await page.locator('[data-save-id="smoke-blender-article"]').click();
+    await expect(page.locator("#user-state-status")).toBeHidden();
+    expect((await readDesktopState(page)).saved).toEqual(["smoke-blender-article"]);
+    await expectCleanBrowser(guards);
+  });
+}
+
+test("desktop keyboard triage respects focused links and disclosures", async ({ page }) => {
+  await page.goto(fixtureUrls.desktop_url + "?library_size=0");
+  const cards = page.locator("#story-grid .story-card");
+  await expect(cards).toHaveCount(2);
+  await page.evaluate(() => {
+    document.addEventListener("click", event => {
+      if (!event.target.matches(".story-title a")) return;
+      event.preventDefault();
+      window.openedStory = event.target.closest("article").dataset.id;
+    });
+  });
+  await page.keyboard.press("j");
+  await page.keyboard.press("Enter");
+  expect(await page.evaluate(() => window.openedStory)).toBe("smoke-unreal-article");
+  await cards.last().locator(".story-title a").press("Enter");
+  expect(await page.evaluate(() => window.openedStory)).toBe("smoke-blender-article");
+  await cards.last().locator(".source-menu summary").press("Enter");
+  await expect(cards.last().locator(".source-menu")).toHaveAttribute("open", "");
+});
+
+test("source managers keep focus inside and return it to their trigger", async ({ page }) => {
+  for (const desktop of [true, false]) {
+    const trigger = page.locator(desktop ? "#manage-sources" : "#source-manage-button");
+    let pendingSources;
+    if (desktop) {
+      pendingSources = new Promise(resolve => page.route("**/api/sources", resolve));
+      await page.goto(fixtureUrls.desktop_url);
+    } else {
+      await page.setViewportSize({ width: 375, height: 760 });
+      await page.goto(fixtureUrls.mobile_url);
+      await page.locator("#filter-drawer-handle").click();
+    }
+    await trigger.click();
+    const panel = page.locator("#source-manager-panel");
+    const close = panel.locator("header button").first();
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(panel.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    if (desktop) {
+      await page.keyboard.press("Control+k");
+      await expect(close).toBeFocused();
+    }
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+    if (pendingSources) {
+      await (await pendingSources).continue();
+      await expect(page.locator("#managed-source-list [data-test-source]").first()).toBeAttached();
+      await expect(trigger).toBeFocused();
+    }
+  }
+});
+
 function expandedMobilePayload(payload, count = 120) {
   const now = Date.now();
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
@@ -434,11 +593,20 @@ test("mobile incrementally renders compact cards and stages updates without movi
     await page.goto(fixtureUrls.mobile_url, { waitUntil: "domcontentloaded" });
     await expect(page.locator("#story-list")).toHaveClass(/is-compact/);
     await expect(page.locator("#story-list .story-card")).toHaveCount(40);
-    await page.evaluate(() => { window.originalFirstCard = document.querySelector(".story-card"); });
+    await page.evaluate(() => {
+      window.originalFirstCard = document.querySelector(".story-card");
+      window.cardChanged = false;
+      window.cardChanges = new MutationObserver(() => { window.cardChanged = true; });
+      window.cardChanges.observe(window.originalFirstCard, { attributes: true, subtree: true, childList: true });
+    });
     await page.locator("#more-stories").scrollIntoViewIfNeeded();
     await expect(page.locator("#story-list .story-card")).toHaveCount(80);
     expect(await page.evaluate(() => window.originalFirstCard === document.querySelector(".story-card"))).toBe(true);
 
+    expect(await page.evaluate(() => {
+      window.cardChanges.disconnect();
+      return window.cardChanged;
+    })).toBe(false);
     await page.locator('[data-article-id="mobile-story-020"]').evaluate((card) => card.scrollIntoView({ block: "start", behavior: "instant" }));
     const beforePin = await cardTop(page, "mobile-story-020");
     await page.locator('[data-pin-id="mobile-story-020"]').click();

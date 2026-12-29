@@ -65,6 +65,22 @@ class QuietDashboardHandler(DashboardHandler):
                     {"saved": ["smoke-blender-article"], "muted_sources": []}
                 )
                 self.dashboard._failure_state_seeded = True
+        if parsed.path == "/" and "library_size" in parameters:
+            size = int(parameters["library_size"][0])
+            if size not in {0, 61, 5000}:
+                self.send_error(400)
+                return
+            repository = self.dashboard.service.repository
+            ids = [f"library-{index}" for index in range(size)]
+            if size == 61:
+                sample = fixture_payload()["articles"][0]
+                start = datetime.now(timezone.utc) - timedelta(days=1)
+                repository.record_articles([
+                    {**sample, "id": article_id, "title": article_id,
+                     "published_at": (start - timedelta(minutes=index)).isoformat()}
+                    for index, article_id in enumerate(ids)
+                ])
+            repository.write_state({"saved": ids, "muted_sources": []})
         super().do_GET()
 
     def log_message(self, format_string: str, *args: Any) -> None:  # noqa: ARG002

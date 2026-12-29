@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from cg_signal.config import RuntimePaths
-from cg_signal.storage import SQLiteRepository
+from cg_signal.storage import SQLiteRepository, state_etag
 
 
 def article(article_id, title, software_group="Production techniques", lane="Tech & Development"):
@@ -53,6 +53,18 @@ class HistoryTests(unittest.TestCase):
         self.repository.record_articles([article("blender-light", "Blender lighting workflow", "Blender")])
         self.assertEqual(self.repository.history_article_count(), 2)
         self.assertEqual(self.repository.query_history("workflow")["articles"][0]["title"], "Blender lighting workflow")
+
+    def test_only_save_dependent_pages_carry_the_saved_state_revision(self):
+        self.repository.record_articles([article("a", "A"), article("b", "B")])
+        self.assertIsNone(self.repository.query_history("lighting")["state_etag"])
+        initial = self.repository.query_history('-#is:"library"')["state_etag"]
+        self.assertEqual(initial, state_etag(self.repository.read_state()))
+        saved = self.repository.write_state({"saved": ["b"], "muted_sources": []})
+        result = self.repository.query_history("#is:saved")
+        self.assertNotEqual(result["state_etag"], initial)
+        self.assertEqual(result["state_etag"], state_etag(saved))
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["history_count"], 2)
 
     def test_saved_filter_and_text_search_do_not_use_notes_or_feedback(self):
         self.repository.record_articles([article("saved-story", "Procedural material guide")])

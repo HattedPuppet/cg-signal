@@ -507,6 +507,26 @@ def normalize_user_state(payload: Any) -> dict[str, Any]:
     return normalized
 
 
+def state_etag(state: dict[str, Any]) -> str:
+    # Only these two sets are replaceable. An empty database has no persisted
+    # timestamp yet, and even two writes in the same clock tick must compare.
+    contents = [sorted(state["saved"]), sorted(state["muted_sources"])]
+    return '"' + hashlib.sha256(json.dumps(contents).encode()).hexdigest() + '"'
+
+
+def validate_state_replacement(payload: Any) -> dict[str, Any]:
+    """Unlike legacy import, an interactive save must never silently drop IDs."""
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a complete saved state.")
+    for key, limit in (("saved", MAX_STATE_IDS), ("muted_sources", MAX_STATE_SOURCES)):
+        ids = payload.get(key)
+        if not isinstance(ids, list) or len(ids) > limit or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 80 for item in ids
+        ):
+            raise ValueError(f"Expected up to {limit} valid IDs for {key}.")
+    return normalize_user_state({"saved": payload["saved"], "muted_sources": payload["muted_sources"]})
+
+
 def normalized_http_url(value: Any, label: str, required: bool = True) -> str:
     """Normalize URL syntax for storage; network safety is enforced at fetch time."""
     if value in (None, "") and not required:
@@ -764,14 +784,32 @@ class SQLiteRepository:
             self._replace_state(connection, state)
         return state
 
+    def replace_state_if_current(self, payload: Any, expected: str | None) -> tuple[bool, dict[str, Any]]:
+        replacement = validate_state_replacement(payload)
+        if not expected:
+            raise ValueError("Load saved state before replacing it.")
+        self.initialize()
+        with self.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._read_state(connection)
+            if state_etag(current) != expected:
+                return False, current
+            self._replace_state(connection, replacement)
+            return True, replacement
+
     def read_state(self) -> dict[str, Any]:
         self.initialize()
         with self.connection() as connection:
-            rows = connection.execute("SELECT * FROM article_state").fetchall()
-            preferences = connection.execute("SELECT * FROM source_preferences").fetchall()
-            updated = connection.execute(
-                "SELECT value FROM metadata WHERE key = 'state_updated_at'"
-            ).fetchone()
+            connection.execute("BEGIN")
+            return self._read_state(connection)
+
+    @staticmethod
+    def _read_state(connection: sqlite3.Connection) -> dict[str, Any]:
+        rows = connection.execute("SELECT * FROM article_state").fetchall()
+        preferences = connection.execute("SELECT * FROM source_preferences").fetchall()
+        updated = connection.execute(
+            "SELECT value FROM metadata WHERE key = 'state_updated_at'"
+        ).fetchone()
         saved = [row["article_id"] for row in rows if row["is_saved"]]
         muted = [row["source_id"] for row in preferences if row["muted"]]
         return normalize_user_state(
@@ -845,7 +883,10 @@ class SQLiteRepository:
         offset = max(0, int(offset))
         clauses: list[str] = []
         parameters: list[Any] = []
+        depends_on_saves = False
         for token in parse_history_search(query):
+            if token["field"] == "is" and token["value"] in {"saved", "library"}:
+                depends_on_saves = True
             clause, values = history_token_sql(token, new_after)
             clauses.append(clause)
             parameters.extend(values)
@@ -862,9 +903,13 @@ class SQLiteRepository:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         base = "FROM articles a LEFT JOIN article_state s ON s.article_id = a.id"
         with self.connection() as connection:
+            # Version, counts and rows must describe the same SQLite snapshot.
+            connection.execute("BEGIN")
+            tag = state_etag(self._read_state(connection)) if depends_on_saves else None
             total = int(connection.execute(
                 f"SELECT COUNT(*) {base} {where}", parameters
             ).fetchone()[0])
+            history_count = total if not clauses else int(connection.execute("SELECT COUNT(*) FROM articles").fetchone()[0])
             rows = connection.execute(
                 f"""
                 SELECT a.data_json
@@ -885,7 +930,8 @@ class SQLiteRepository:
             "offset": offset,
             "limit": limit,
             "has_more": offset + len(articles) < total,
-            "history_count": self.history_article_count(),
+            "history_count": history_count,
+            "state_etag": tag,
         }
 
 

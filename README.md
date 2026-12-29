@@ -305,8 +305,11 @@ PowerShell session before retrying the task.
   saved/muted state but never feed caches, thumbnails, PID files, lock files, or
   browser state.
 - Saved IDs and muted-source preferences are persisted transactionally in
-  `.cache/cg-signal.db`; SQLite is authoritative. Full-history searches use the
-  same state for `#is:saved` and `#is:new` filters.
+  `.cache/cg-signal.db`; SQLite is authoritative. If another tab has changed
+  this state, the dashboard reapplies only your pending edits to the newer
+  version. The library holds up to 5,000 saves. At the limit, remove a story
+  before saving another; existing saves are never evicted to make room.
+  Full-history searches use the same state for `#is:saved` and `#is:new` filters.
 - **Latest Signal** is the default chronological view and defaults to stories published **this month**. The publication
   window can be widened to the **last three months** (with month separators for
   scanning) or to all articles currently returned by the feeds. Older stories

@@ -899,14 +899,22 @@ html[lang="ja"] .story-list.is-compact .lane-label { white-space: nowrap; }
 
 .source-manager-panel {
   position: fixed;
-  z-index: 95;
   inset: 0;
-  display: flex;
   align-items: flex-end;
   justify-content: center;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
 }
 
-.source-manager-panel[hidden] { display: none; }
+.source-manager-panel::backdrop { background: transparent; }
+.source-manager-panel[open] { display: flex; }
 
 .source-manager-backdrop {
   position: absolute;

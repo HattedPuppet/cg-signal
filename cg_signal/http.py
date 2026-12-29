@@ -32,10 +32,13 @@ from .backup import (
 from .config import (
     CLASSIFICATION_REVISION,
     FEED_SCHEMA_VERSION,
+    MAX_STATE_IDS,
+    MAX_STATE_SOURCES,
     RuntimePaths,
     source_revision,
 )
 from .feeds import FeedService
+from .storage import state_etag
 from .thumbnails import (
     EXTENSION_TO_MIME,
     canonical_thumbnail_reference,
@@ -130,9 +133,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return False
         return True
 
-    def send_json(self, payload: dict[str, Any], status: int = 200) -> None:
+    def send_state(self, state: dict[str, Any], status: int = 200) -> None:
+        limits = {"saved": MAX_STATE_IDS, "muted_sources": MAX_STATE_SOURCES}
+        self.send_json({**state, "limits": limits}, status, etag=state_etag(state))
+
+    def send_json(self, payload: dict[str, Any], status: int = 200, *, etag: str | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -214,7 +223,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Unable to gather feeds", "detail": str(exc)}, status=500)
             return
         if parsed.path == "/api/state":
-            self.send_json(repository.read_state())
+            self.send_state(repository.read_state())
             return
         if parsed.path == "/api/history":
             parameters = urllib.parse.parse_qs(parsed.query)
@@ -288,7 +297,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError("Feed refresh payload must be an empty object.")
                 self.send_json(service.feed_for_request(force=True))
             elif parsed.path == "/api/state":
-                self.send_json(repository.write_state(payload))
+                applied, state = repository.replace_state_if_current(payload, self.headers.get("If-Match"))
+                self.send_state(state, status=200 if applied else 412)
             elif parsed.path == "/api/sources":
                 source = repository.add_source_config(payload)
                 service.invalidate_feed_cache()
