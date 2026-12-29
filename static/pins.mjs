@@ -1,4 +1,4 @@
-import { articleIsPublishable, articleIsRenderSafe } from "./domain.mjs?v=20261230-v43";
+import { articleIsPublishable, articleIsRenderSafe } from "./domain.mjs?v=20261230-v44";
 
 export const PIN_LIMIT = 1500;
 export const PIN_FILE_LIMIT = 16 * 1024 * 1024;

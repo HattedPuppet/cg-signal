@@ -1,4 +1,4 @@
-import { mergePins, pinBackup, PIN_LIMIT } from "./pins.mjs?v=20261230-v43";
+import { mergePins, pinBackup, PIN_LIMIT } from "./pins.mjs?v=20261230-v44";
 
 const SERVICE = "https://cg-signal-pin-sync.hattedpuppet.workers.dev/";
 const LIMIT = 2 * 1024 * 1024;
