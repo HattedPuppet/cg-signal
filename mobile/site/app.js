@@ -11,12 +11,12 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261230-v43";
-import { selectMobileView } from "./mobile-view.mjs?v=20261230-v43";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261230-v43";
-import { preference, savePreference, installSourceManager } from "./reader-controls.mjs?v=20261230-v43";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261230-v43";
-import { FeedList } from "./feed-list.mjs?v=20261230-v43";
+} from "./domain.mjs?v=20261230-v44";
+import { selectMobileView } from "./mobile-view.mjs?v=20261230-v44";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261230-v44";
+import { preference, savePreference, installSourceManager } from "./reader-controls.mjs?v=20261230-v44";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261230-v44";
+import { FeedList } from "./feed-list.mjs?v=20261230-v44";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -1450,7 +1450,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261230-v43").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261230-v44").catch(() => {}));
 }
 
 installLanguage(() => {
@@ -1466,7 +1466,7 @@ loadFeed();
 // Only the dedicated, top-level site can use a sync credential.
 if (!privateCatalogMode && window.top === window &&
     location.origin === "https://cg-signal-public.hattedpuppet.workers.dev") {
-  import("./pairing.mjs?v=20261230-v43").then(({ installPairing }) => {
+  import("./pairing.mjs?v=20261230-v44").then(({ installPairing }) => {
     pinSync = installPairing({
       readPins(linked) {
         if (linked && localStorage.getItem(storageKeys.pinned) === null) return null;

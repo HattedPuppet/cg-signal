@@ -724,6 +724,15 @@ for (const automaticLoading of [false, true]) {
       if (automaticLoading) await page.locator("#more-stories").scrollIntoViewIfNeeded();
       else await page.locator("#more-stories").click();
       await expect(page.locator("#story-list .story-card")).toHaveCount(80);
+      if (!automaticLoading) {
+        const firstNew = page.locator('[data-article-id="mobile-story-040"]');
+        await expect(firstNew.locator("h3 a")).toBeFocused();
+        // A focus animation from the relocated Show more button must not
+        // compete with the next scroll or shift the stored reading anchor.
+        const offset = await firstNew.evaluate(card =>
+          card.getBoundingClientRect().top - parseFloat(getComputedStyle(card).scrollMarginTop));
+        expect(Math.abs(offset)).toBeLessThan(2);
+      }
 
       for (const index of [39, 40, 55]) {
         const id = `mobile-story-${String(index).padStart(3, "0")}`;

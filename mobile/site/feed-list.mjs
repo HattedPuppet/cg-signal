@@ -1,4 +1,4 @@
-import { language, t } from "./language.mjs?v=20261230-v43";
+import { language, t } from "./language.mjs?v=20261230-v44";
 
 /** Own the feed's rendered cards, incremental range, and viewport anchor. */
 export class FeedList {
@@ -121,6 +121,12 @@ export class FeedList {
     const start = this.limit;
     this.limit += 40;
     this.mount(this.articles.slice(start, this.limit), null);
-    if (focusNew) this.cards.get(this.articles[start].id)?.node.querySelector("h3 a").focus();
+    if (focusNew) {
+      // The button moves below the new batch. A smooth focus scroll back to
+      // the first link can otherwise keep moving after the reader scrolls.
+      const first = this.cards.get(this.articles[start].id).node;
+      first.querySelector("h3 a").focus({ preventScroll: true });
+      first.scrollIntoView({ block: "start", behavior: "instant" });
+    }
   }
 }
