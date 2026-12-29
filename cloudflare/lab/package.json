@@ -17,7 +17,7 @@
     "@cloudflare/vite-plugin": "2.2.3",
     "cf": "1.4.0",
     "miniflare": "5.20261217.1",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vite": "8.4.6"
   },
   "overrides": {
