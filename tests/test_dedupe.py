@@ -1,7 +1,9 @@
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
-from cg_signal.dedupe import same_story
+from cg_signal import dedupe
+from cg_signal.dedupe import cluster_articles, same_story
 from cg_signal.feeds import canonical_url
 
 
@@ -51,6 +53,30 @@ class DeduplicationTests(unittest.TestCase):
         left = article("Blender Foundation announces a new conference", "https://a.example/event")
         right = article("Blender 5.2 LTS has been released", "https://b.example/release")
         self.assertFalse(same_story(left, right))
+
+    def test_cluster_features_are_computed_once_and_full_ratio_is_skipped_when_impossible(self):
+        rows = [
+            {**article(chr(97 + i) * 24, f"https://example.test/{i}"),
+             "id": str(i), "source": "Test", "source_id": "test", "accent": "#123",
+             "timestamp": i, "summary": ""}
+            for i in range(20)
+        ]
+        with patch.object(dedupe, "event_signatures", wraps=dedupe.event_signatures) as events, \
+                patch.object(dedupe.SequenceMatcher, "ratio", side_effect=AssertionError("unnecessary ratio")):
+            result = cluster_articles(rows)
+        self.assertEqual(events.call_count, len(rows))
+        self.assertEqual([row["id"] for row in result], [row["id"] for row in reversed(rows)])
+
+    def test_similar_title_after_dissimilar_candidates_still_matches(self):
+        titles = ["abcdefghijklmnopqrst", "unrelated characters", "abcdefghijklmnopqrsx"]
+        rows = [
+            {**article(title, f"https://example.test/{i}"), "id": str(i), "timestamp": 3 - i,
+             "source": "Test", "source_id": "test", "accent": "#123", "summary": ""}
+            for i, title in enumerate(titles)
+        ]
+        result = cluster_articles(rows)
+        self.assertEqual([row["id"] for row in result], ["0", "1"])
+        self.assertEqual(result[0]["related"][0]["title"], titles[2])
 
     def test_shared_official_link_is_grouped(self):
         official = "https://vendor.example/product/announcement"

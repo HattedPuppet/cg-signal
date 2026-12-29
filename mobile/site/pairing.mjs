@@ -1,9 +1,9 @@
-import { t } from "./language.mjs?v=20261227-v42";
-import { exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261227-v42";
+import { t } from "./language.mjs?v=20261230-v43";
+import { exchange, readSession, SyncError } from "./pin-sync.mjs?v=20261230-v43";
 import {
   approve, cancelOffer, checkDeviceStorage, deviceChannel, deviceFromSeed, devices, forgetDevice, generateSeed,
   loadDevice, makeOffer, requestPair, revoke, saveDevice, withdrawRequest,
-} from "./devices.mjs?v=20261227-v42";
+} from "./devices.mjs?v=20261230-v43";
 
 const SESSION = "cg-signal-mobile:pin-sync-v1";
 // Commit this public ID with the session. It is neither a key nor a token.

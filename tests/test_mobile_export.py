@@ -710,7 +710,7 @@ class MobileExportTests(unittest.TestCase):
         for asset in ("app.js", "styles.css", "sw.js"):
             self.assertIn(f"{asset}?v={version}", worker)
         selector = (MODULE_PATH.parents[1] / "static" / "mobile-view.mjs").read_text(encoding="utf-8")
-        for module in ("domain.mjs", "mobile-view.mjs", "feed-list.mjs", "language.mjs", "pins.mjs"):
+        for module in ("domain.mjs", "mobile-view.mjs", "feed-list.mjs", "language.mjs", "reader-controls.mjs", "pins.mjs"):
             specifier = f'"./{module}?v={version}"'
             self.assertIn(f"from {specifier}", javascript)
             self.assertIn(specifier, worker)

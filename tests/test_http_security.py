@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from cg_signal.config import RuntimePaths
+from cg_signal.config import MAX_STATE_IDS, MAX_STATE_SOURCES, RuntimePaths
 from cg_signal.http import DashboardHandler, DashboardServer
 from cg_signal.thumbnails import store_thumbnail, validate_thumbnail_bytes
 
@@ -126,10 +126,46 @@ class DashboardSecurityTests(unittest.TestCase):
                 **base_headers,
                 "Content-Type": "application/json; charset=utf-8",
                 "Origin": f"http://127.0.0.1:{port}",
+                "If-Match": self.request("/api/state", headers=base_headers).headers["ETag"],
             },
-            data=json.dumps({}).encode(), method="POST",
+            data=json.dumps({"saved": [], "muted_sources": []}).encode(), method="POST",
         )
         self.assertEqual(response.status, 200)
+
+    def test_conditional_state_replacement_rejects_stale_invalid_and_oversized_writes(self):
+        headers = {"Content-Type": "application/json"}
+        headers.update({"X-CG-Signal-Token": self.token()})
+
+        def post(body, revision=None):
+            request_headers = {**headers, "If-Match": revision} if revision else headers
+            return self.request("/api/state", headers=request_headers, data=json.dumps(body).encode())
+
+        initial = self.request("/api/state", headers=headers).headers["ETag"]
+        saved = [str(index) for index in range(MAX_STATE_IDS)]
+        full = {"saved": saved, "muted_sources": ["quiet"]}
+        current = post(full, initial)
+        self.assertEqual(current.status, 200)
+        revision = current.headers["ETag"]
+        empty = {"saved": [], "muted_sources": []}
+        self.assertEqual(post(empty).status, 400)
+        conflict = post(empty, initial)
+        self.assertEqual(conflict.status, 412)
+        self.assertEqual(conflict.headers["ETag"], revision)
+        self.assertEqual(json.load(conflict)["saved"], saved)
+        for invalid in (
+            {}, None, [], {"muted_sources": []}, {"saved": []}, {**empty, "saved": None},
+            {**empty, "muted_sources": [7]}, {**empty, "saved": [""]},
+            {**empty, "saved": ["a" * 81]}, {**full, "saved": [*saved, "extra"]},
+            {**empty, "muted_sources": [str(i) for i in range(MAX_STATE_SOURCES + 1)]},
+        ):
+            self.assertEqual(post(invalid, revision).status, 400)
+        unchanged = json.load(self.request("/api/state", headers=headers))
+        self.assertEqual(unchanged["saved"], saved)
+        self.assertEqual(unchanged["muted_sources"], ["quiet"])
+        swapped = post({**full, "saved": [*saved[1:], "extra"]}, revision)
+        self.assertEqual(swapped.status, 200)
+        self.assertEqual(post(empty, swapped.headers["ETag"]).status, 200)
+        self.assertEqual(self.server.service.repository.read_state()["saved"], [])
 
     def test_get_refresh_is_passive_and_post_refresh_is_forced(self):
         token = self.token()

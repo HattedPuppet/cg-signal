@@ -11,11 +11,12 @@ import {
   availablePublicationWindow,
   feedPayloadIsStructurallyCompatible,
   thumbnailReferenceIsValid,
-} from "./domain.mjs?v=20261227-v42";
-import { selectMobileView } from "./mobile-view.mjs?v=20261227-v42";
-import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261227-v42";
-import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261227-v42";
-import { FeedList } from "./feed-list.mjs?v=20261227-v42";
+} from "./domain.mjs?v=20261230-v43";
+import { selectMobileView } from "./mobile-view.mjs?v=20261230-v43";
+import { installLanguage, t, storyCount, relativeTime, expandedWindowNotice } from "./language.mjs?v=20261230-v43";
+import { preference, savePreference, installSourceManager } from "./reader-controls.mjs?v=20261230-v43";
+import { INTERVIEWS, PIN_LIMIT, PIN_FILE_LIMIT, LIMIT_MESSAGE, pinLink, pinBackup, mergePins } from "./pins.mjs?v=20261230-v43";
+import { FeedList } from "./feed-list.mjs?v=20261230-v43";
 
 const privateCatalogMeta = document.querySelector('meta[name="cg-signal-private"]');
 const privateCatalogMode = privateCatalogMeta !== null;
@@ -54,14 +55,6 @@ const TIME_WINDOW_LABELS = {
   quarter: "Last 3 months",
   all: "All available",
 };
-
-function preference(key) {
-  try { return localStorage.getItem(key); } catch { return null; }
-}
-
-function savePreference(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* Keep the selection for this session. */ }
-}
 
 const readingSession = readReadingSession();
 const readingPositions = readingSession.positions;
@@ -143,7 +136,6 @@ const elements = {
   newStories: document.querySelector("#new-stories"),
 };
 
-let sourceManagerReturnFocus = null;
 let filterPointerStartY = null;
 let ignoreNextFilterClick = false;
 let feedLoadPromise = null;
@@ -1172,20 +1164,9 @@ function resetFilters() {
   render();
 }
 
-function openSourceManager() {
-  sourceManagerReturnFocus = document.activeElement;
-  renderSourceManager();
-  elements.sourceManagerPanel.hidden = false;
-  document.body.classList.add("source-manager-open");
-  window.requestAnimationFrame(() => elements.sourceManagerPanel.querySelector(".source-manager-drawer > header button").focus());
-}
-
-function closeSourceManager() {
-  elements.sourceManagerPanel.hidden = true;
-  document.body.classList.remove("source-manager-open");
-  if (sourceManagerReturnFocus instanceof HTMLElement) sourceManagerReturnFocus.focus();
-  sourceManagerReturnFocus = null;
-}
+const closeSourceManager = installSourceManager(
+  elements.sourceManagerPanel, document.querySelector("#source-manage-button"), renderSourceManager,
+);
 
 
 elements.storyList.addEventListener("error", (event) => {
@@ -1207,16 +1188,6 @@ document.addEventListener("click", (event) => {
       renderFeedNotice({ offline: state.feedCached });
     }
     render();
-    return;
-  }
-
-  if (event.target.closest("[data-open-source-manager]")) {
-    openSourceManager();
-    return;
-  }
-
-  if (event.target.closest("[data-close-source-manager]")) {
-    closeSourceManager();
     return;
   }
 
@@ -1420,9 +1391,8 @@ window.setInterval(() => {
 }, 60 * 1000);
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  if (!elements.sourceManagerPanel.hidden) closeSourceManager();
-  else if (!elements.filterContent.inert) {
+  if (event.key !== "Escape" || elements.sourceManagerPanel.open) return;
+  if (!elements.filterContent.inert) {
     setFilterDrawerExpanded(false);
     elements.filterDrawerHandle.focus({ preventScroll: true });
   }
@@ -1480,7 +1450,7 @@ elements.filterDrawerHandle.addEventListener("pointercancel", () => {
 });
 
 if (!privateCatalogMode && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261227-v42").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20261230-v43").catch(() => {}));
 }
 
 installLanguage(() => {
@@ -1496,7 +1466,7 @@ loadFeed();
 // Only the dedicated, top-level site can use a sync credential.
 if (!privateCatalogMode && window.top === window &&
     location.origin === "https://cg-signal-public.hattedpuppet.workers.dev") {
-  import("./pairing.mjs?v=20261227-v42").then(({ installPairing }) => {
+  import("./pairing.mjs?v=20261230-v43").then(({ installPairing }) => {
     pinSync = installPairing({
       readPins(linked) {
         if (linked && localStorage.getItem(storageKeys.pinned) === null) return null;

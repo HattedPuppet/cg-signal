@@ -43,39 +43,53 @@ def event_signatures(value: str) -> set[str]:
     }
 
 
+class _StoryFeatures:
+    """Comparison data lives for one clustering pass, never in the feed cache."""
+
+    def __init__(self, article: dict[str, Any]):
+        self.url = article["url"]
+        self.date = datetime.fromisoformat(article["published_at"])
+        self.refs = set(article.get("_refs", []))
+        self.title = normalized_title(article["title"])
+        self.words = word_tokens(self.title)
+        self.ascii = ascii_signature(article["title"])
+        self.events = event_signatures(article["title"])
+        self.matcher = SequenceMatcher(None, "", self.title)
+
+
 def same_story(left: dict[str, Any], right: dict[str, Any]) -> bool:
     if left["url"] == right["url"]:
         return True
+    return _matches(_StoryFeatures(left), _StoryFeatures(right))
 
-    left_date = datetime.fromisoformat(left["published_at"])
-    right_date = datetime.fromisoformat(right["published_at"])
-    if abs((left_date - right_date).total_seconds()) > 5 * 86400:
+
+def _matches(left: _StoryFeatures, right: _StoryFeatures) -> bool:
+    if left.url == right.url:
+        return True
+    if abs((left.date - right.date).total_seconds()) > 5 * 86400:
         return False
-
-    if set(left.get("_refs", [])) & set(right.get("_refs", [])):
+    if not left.refs.isdisjoint(right.refs) or left.title == right.title:
         return True
 
-    left_title = normalized_title(left["title"])
-    right_title = normalized_title(right["title"])
-    if left_title == right_title:
-        return True
+    if min(len(left.title), len(right.title)) >= 16:
+        # Keep the representative on the right: SequenceMatcher is directional
+        # and reuses its index for seq2. Both quick ratios are upper bounds.
+        matcher = right.matcher
+        matcher.set_seq1(left.title)
+        if matcher.real_quick_ratio() >= 0.84 and matcher.quick_ratio() >= 0.84 and matcher.ratio() >= 0.84:
+            return True
 
-    ratio = SequenceMatcher(None, left_title, right_title).ratio()
-    if min(len(left_title), len(right_title)) >= 16 and ratio >= 0.84:
-        return True
-
-    left_tokens = word_tokens(left_title)
-    right_tokens = word_tokens(right_title)
-    shared = left_tokens & right_tokens
-    union = left_tokens | right_tokens
-    if len(shared) >= 4 and union and len(shared) / len(union) >= 0.68:
+    shared = left.words & right.words
+    if len(shared) >= 4 and len(shared) / len(left.words | right.words) >= 0.68:
         return True
 
     # Japanese/English coverage often shares product names and version numbers.
-    ascii_shared = ascii_signature(left["title"]) & ascii_signature(right["title"])
+    ascii_shared = left.ascii & right.ascii
+    if not ascii_shared:
+        return False
     version_match = any(any(character.isdigit() for character in token) for token in ascii_shared)
     distinctive = sum(len(token) >= 6 for token in ascii_shared)
-    event_shared = event_signatures(left["title"]) & event_signatures(right["title"])
+    event_shared = left.events & right.events
     event_noise = {
         "announcement", "announces", "creator", "developer", "official", "industry",
         "latest", "major", "release", "released", "update", "version",
@@ -95,16 +109,17 @@ def public_article(article: dict[str, Any]) -> dict[str, Any]:
 def cluster_articles(articles: list[dict[str, Any]]) -> list[dict[str, Any]]:
     clusters: list[dict[str, Any]] = []
     for article in sorted(articles, key=lambda item: item["timestamp"], reverse=True):
+        features = _StoryFeatures(article)
         match: dict[str, Any] | None = None
         for cluster in clusters:
             if abs(article["timestamp"] - cluster["_primary"]["timestamp"]) > 5 * 86400:
                 continue
-            if same_story(article, cluster["_primary"]):
+            if _matches(features, cluster["_features"]):
                 match = cluster
                 break
 
         if match is None:
-            clusters.append({"_primary": article, "_members": [article]})
+            clusters.append({"_primary": article, "_features": features, "_members": [article]})
             continue
 
         match["_members"].append(article)
